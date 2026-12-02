@@ -50,7 +50,9 @@ class NacosModelConfigurationTest {
                         // 第5阶段起与其他服务一样接入 utils：MyBatis-Plus、Redis、Seata 的共享配置，不再导入 security-jwt.yaml。
                         "optional:nacos:mybatis-plus.yaml?refreshEnabled=true",
                         "optional:nacos:redis.yaml?refreshEnabled=true",
-                        "optional:nacos:seata.yaml?refreshEnabled=true"));
+                        "optional:nacos:seata.yaml?refreshEnabled=true",
+                        // 服务身份第一期：服务间调用的安全策略（跨分组特例 FLEET_SECURITY，必需导入）。
+                        "nacos:fleet-security-policy.yaml?group=FLEET_SECURITY&refreshEnabled=true"));
         if ("dev".equals(profile)) {
             imports.add("nacos:local-canary.yaml?refreshEnabled=false");
         }
