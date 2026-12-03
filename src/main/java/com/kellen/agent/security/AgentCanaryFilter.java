@@ -1,6 +1,5 @@
 package com.kellen.agent.security;
 
-import com.kellen.agent.config.AgentRegistryProperties;
 import com.kellen.observability.fleet.TrafficRouteObservation;
 import com.kellen.traffic.CanaryContext;
 import com.kellen.traffic.CanaryGrant;
@@ -27,12 +26,12 @@ public class AgentCanaryFilter extends OncePerRequestFilter {
 
     private static final String PATIENT_ANALYSIS_PATH = "/api/agents/patient-analysis/stream";
 
-    private final Properties properties;
-    private final AgentRegistryProperties registry;
+    private static final String MODEL_PATH = "/api/agents/model";
 
-    public AgentCanaryFilter(Properties properties, AgentRegistryProperties registry) {
+    private final Properties properties;
+
+    public AgentCanaryFilter(Properties properties) {
         this.properties = properties;
-        this.registry = registry;
     }
 
     @Override
@@ -62,8 +61,7 @@ public class AgentCanaryFilter extends OncePerRequestFilter {
             String token = tokens.get(0);
             CanaryGrant grant = properties.enabled() && tokens.size() == 1
                     ? CanaryGrant.verify(token, properties.signingKey(), Instant.now()) : null;
-            if (grant == null || registry.publicBaseUrl().isBlank()
-                    || !"POST".equals(request.getMethod()) || !PATIENT_ANALYSIS_PATH.equals(request.getRequestURI())
+            if (grant == null || !canaryOperation(request)
                     || !grant.service().equals(properties.service()) || !grant.tag().equals(properties.httpTag())) {
                 reject(response);
                 return;
@@ -74,6 +72,14 @@ public class AgentCanaryFilter extends OncePerRequestFilter {
         } finally {
             CanaryContext.set(previous);
         }
+    }
+
+    /**
+     * 按灰度走的两类请求：ai 直连来的流式患者分析（POST）与模型查询（GET），服务身份第二期起不再经网关、不看 AgentCard 地址。
+     */
+    private static boolean canaryOperation(HttpServletRequest request) {
+        return ("POST".equals(request.getMethod()) && PATIENT_ANALYSIS_PATH.equals(request.getRequestURI()))
+                || ("GET".equals(request.getMethod()) && MODEL_PATH.equals(request.getRequestURI()));
     }
 
     private static void reject(HttpServletResponse response) {
