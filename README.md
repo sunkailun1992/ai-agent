@@ -237,7 +237,7 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 
 `0.5.3` 将 `com:utils` 升到 `2.1.7`：收掉服务身份第一期推迟的 7 条小问题：建流时连接未就绪（取不到连接、握手没在本次调用剩余时间内完成、握手途中断开）不再算身份拒绝，标“未发出”交给统一重试；injvm 调用按本地放行，引用不是 Triple 协议族（tri、grpc）的远程协议两种模式都拒绝，没写协议的引用限定为 tri,grpc；身份文件换证书刷盘，启动时私钥与证书不配对用 AppRole 重新取证；运行中改用 AppRole 时先核对信任包指纹；换证书刷新连接时保住并发的断线重连。本服务代码不变。
 
-`0.6.0` 将 `com:utils` 升到 `2.2.1`（服务身份第二期：内部 HTTP mTLS）：ai 改为经内部 HTTP 客户端直连 ai-agent，`AgentCanaryFilter` 不再要求 AgentCard 的 `public-base-url` 非空（不再依赖注册配置），并放行带给 ai-agent 签的有效灰度授权的 `GET /api/agents/model`（与原有的流式分析 `POST` 一样按灰度走）；授权给别的服务、别的路径仍回 403。AgentCard 地址与发布照旧。
+`0.6.0` 将 `com:utils` 升到 `2.2.2`（服务身份第二期：内部 HTTP mTLS；utils 2.2.2 起身份过滤器挂到每一条安全链，HTTP 启动模式不是 off 时有链缺它就启动失败；内部 HTTP 客户端在 TLS 模式下不按注册中心元数据退回明文。）：ai 改为经内部 HTTP 客户端直连 ai-agent，`AgentCanaryFilter` 不再要求 AgentCard 的 `public-base-url` 非空（不再依赖注册配置），并放行带给 ai-agent 签的有效灰度授权的 `GET /api/agents/model`（与原有的流式分析 `POST` 一样按灰度走）；授权给别的服务、别的路径仍回 403。AgentCard 地址与发布照旧。
 
 ### 终端身份与 Memory 租户
 
