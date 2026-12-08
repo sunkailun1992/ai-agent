@@ -1,6 +1,8 @@
 package com.kellen.agent.memory;
 
+import com.kellen.security.txn.TxnTokenBinding;
 import com.kellen.traffic.CanaryContext;
+import com.kellen.utils.context.TenantContextHolder;
 
 import com.kellen.rpc.memory.MemoryCandidateRpcRequest;
 import com.kellen.rpc.memory.MemoryRetrievalRpcDTO;
@@ -31,6 +33,13 @@ public class DubboMemoryAgentClient implements MemoryAgentClient {
         return empty("memory disabled or missing trusted identity");
     }
 
+    /**
+     * 按本轮已验证的身份查记忆：请求的用户、租户须与身份一致，且带患者与来源分区，否则不调用。
+     *
+     * <p>调用期间在实际执行线程上绑定本轮的租户与事务令牌会话（Servlet 线程上的绑定不会跟着 Flux 换线程）：utils 的上下文传递过滤器按绑定的
+     * 租户写租户附件，事务令牌过滤器按绑定的会话带令牌（ai 带来的就沿用，没带时第一次要用才向 user 申请）。结束后（成功或失败）恢复线程原有的
+     * 租户、忽略租户标记与会话。</p>
+     */
     @Override
     public MemoryRetrievalRpcDTO retrieve(MemoryRetrievalRpcRequest request,
                                           com.kellen.agent.security.AgentRequestIdentity identity) {
@@ -40,11 +49,11 @@ public class DubboMemoryAgentClient implements MemoryAgentClient {
                 || !StringUtils.hasText(request.getPatientId()) || !StringUtils.hasText(request.getSourceTenantId())) {
             return fallback;
         }
-        var attachments = org.apache.dubbo.rpc.RpcContext.getClientAttachment();
-        Object previous = attachments.getObjectAttachment("tenantId");
-        try {
-            // 在实际 RPC 执行线程绑定，不能假定 Servlet ThreadLocal 能跨 Flux 调度器透传。
-            attachments.setAttachment("tenantId", identity.tenantId());
+        String previousTenant = TenantContextHolder.getTenantId();
+        boolean previousIgnore = TenantContextHolder.isIgnore();
+        TenantContextHolder.clearIgnore();
+        TenantContextHolder.setTenantId(identity.tenantId());
+        try (TxnTokenBinding.Scope ignored = TxnTokenBinding.bind(identity.txnSession())) {
             return retrievalRpcService.retrieve(request);
         } catch (RuntimeException exception) {
             if (CanaryContext.get() != null) {
@@ -53,8 +62,11 @@ public class DubboMemoryAgentClient implements MemoryAgentClient {
             log.warn("ai-memory 召回失败，已跳过记忆上下文: {}", safeMessage(exception));
             return empty("memory retrieval failed");
         } finally {
-            if (previous == null) attachments.removeAttachment("tenantId");
-            else attachments.setObjectAttachment("tenantId", previous);
+            TenantContextHolder.clear();
+            TenantContextHolder.setTenantId(previousTenant);
+            if (previousIgnore) {
+                TenantContextHolder.ignore();
+            }
         }
     }
 

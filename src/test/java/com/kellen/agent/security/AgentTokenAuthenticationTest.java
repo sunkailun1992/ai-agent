@@ -10,7 +10,7 @@ import com.kellen.security.SecurityUser;
 import com.kellen.security.oauth2.FleetResourceServerAutoConfiguration;
 import com.kellen.security.oauth2.SecurityContextResult;
 import com.kellen.security.oauth2.SecurityContextRpcService;
-import org.apache.dubbo.rpc.RpcContext;
+import com.kellen.utils.context.TenantContextHolder;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -155,7 +155,7 @@ class AgentTokenAuthenticationTest {
     }
 
     /**
-     * 与患者分析同一路径的探针：按本轮身份经真实 Dubbo Memory 适配器查记忆，记下带出的租户。
+     * 与患者分析同一路径的探针：按本轮身份经真实 Dubbo Memory 适配器查记忆，记下调用时绑定的租户（utils 的上下文传递过滤器按它写租户附件）。
      */
     @RestController
     static class Probe {
@@ -168,7 +168,7 @@ class AgentTokenAuthenticationTest {
             memory = new DubboMemoryAgentClient();
             ReflectionTestUtils.setField(memory, "retrievalRpcService", (MemoryRetrievalRpcService) request -> {
                 calls.incrementAndGet();
-                tenant = RpcContext.getClientAttachment().getAttachment("tenantId");
+                tenant = TenantContextHolder.getTenantId();
                 sourceTenant = request.getSourceTenantId();
                 return new MemoryRetrievalRpcDTO();
             });

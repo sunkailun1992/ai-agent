@@ -239,11 +239,17 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 
 `0.6.0` 将 `com:utils` 升到 `2.2.2`（服务身份第二期：内部 HTTP mTLS；utils 2.2.2 起身份过滤器挂到每一条安全链，HTTP 启动模式不是 off 时有链缺它就启动失败；内部 HTTP 客户端在 TLS 模式下不按注册中心元数据退回明文。）：ai 改为经内部 HTTP 客户端直连 ai-agent，`AgentCanaryFilter` 不再要求 AgentCard 的 `public-base-url` 非空（不再依赖注册配置），并放行带给 ai-agent 签的有效灰度授权的 `GET /api/agents/model`（与原有的流式分析 `POST` 一样按灰度走）；授权给别的服务、别的路径仍回 403。AgentCard 地址与发布照旧。
 
+`0.6.1` 将 `com:utils` 升到 `2.2.5`（服务身份第三期：事务令牌），调 ai-memory 时带上本请求的事务令牌：
+- `AgentRequestIdentity` 带上本请求的事务令牌会话，与用户取自同一个认证结果：ai 在 `Txn-Token` 头带来的令牌由 utils 的资源服务器核对（同一用户、同一 Keycloak 主体、同一租户、带 `fleet.rpc`）后沿用；没带或核对不过时，第一次调 ai-memory 时才以 ai-agent 自己的服务身份向 user 申请，同一请求至多申请一次（失败也记住，不再重试）。
+- `DubboMemoryAgentClient` 在实际调用的线程上绑定本轮的租户与会话，结束后（成功或失败）恢复线程原有的租户、忽略租户标记与会话。租户附件改由 utils 的上下文传递过滤器按绑定的租户写（`tenantId`、`tenant-id`、`X-Tenant-Id`），不再手写 `tenantId` 附件；事务令牌由 utils 的消费方过滤器按策略表（`MemoryRetrievalRpcService` 要求用户上下文）放进 `txn-token` 附件。
+- 拿不到令牌时：strict 计 `fleet.user.context.decisions{link=rpc,side=consumer,result=rejected}`（原因 `missing_token` 或 `acquisition_failed`），不发请求，本轮按原有降级跳过记忆上下文（灰度请求照旧报错）；permissive 计 `would_reject`，不带令牌照调。
+- 用户上下文模式缺省 `off`，行为与 `0.6.0` 相同。回滚：退回 `0.6.0`（用户上下文模式须为 `off`）。
+
 ### 终端身份与 Memory 租户
 
 全部 `/api/agents/**` 由 utils 的资源服务器保护：只收 ai 经 RFC 8693 令牌交换取得的 Keycloak 令牌（受众 `github-ai-agent`、`azp=github-ai`、RS256），网关签给业务后端的 `github-api` 令牌 401，别的客户端签的 403。用户取令牌的 `user_id`，活动租户由 user 服务的业务上下文核实（`X-Tenant-Id` 只能选用户所属的租户，停用用户与他人租户 403）；`AgentRequestIdentity.current` 还要求请求正文的 user/tenant 与之一致，否则在模型/Memory 调用前 403。`X-Open-*` 等旧 HMAC 头一律不再起作用，`caller`、正文租户和 `sourceTenantId` 均不能建立用户授权；令牌不放入正文、返回 DTO、日志或异常。
 
-Servlet 入口捕获的不可变身份独立于线程状态传入 Memory adapter；每次 RPC 在实际执行线程绑定 canonical `tenantId` attachment，并在成功、失败时恢复旧值。`sourceTenantId` 只是业务来源分区，不覆盖授权租户。没有可信身份时（非请求线程）只执行不带 scoped Memory 的模型路径，不从 DTO 默认值恢复租户；候选记忆写入当前没有可信授权入口，因此失败关闭。
+Servlet 入口捕获的不可变身份（用户、活动租户与本请求的事务令牌会话）独立于线程状态传入 Memory adapter；每次 RPC 在实际执行线程绑定这一轮的租户与会话（utils 的上下文传递过滤器据此写租户附件，消费方过滤器据此带事务令牌），并在成功、失败时恢复线程原有的租户、忽略租户标记与会话。`sourceTenantId` 只是业务来源分区，不覆盖授权租户。没有可信身份时（非请求线程）只执行不带 scoped Memory 的模型路径，不从 DTO 默认值恢复租户；候选记忆写入当前没有可信授权入口，因此失败关闭。
 
 ### SSE 取消与厂商 HTTP 释放
 
