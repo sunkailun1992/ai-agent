@@ -245,6 +245,8 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 - 拿不到令牌时：strict 计 `fleet.user.context.decisions{link=rpc,side=consumer,result=rejected}`（原因 `missing_token` 或 `acquisition_failed`），不发请求，本轮按原有降级跳过记忆上下文（灰度请求照旧报错）；permissive 计 `would_reject`，不带令牌照调。
 - 用户上下文模式缺省 `off`，行为与 `0.6.0` 相同。回滚：退回 `0.6.0`（用户上下文模式须为 `off`）。
 
+`0.6.2` 将 `com:utils` 升到 `2.2.6`（服务身份第三期终审修复）：本服务代码不变。取不到事务令牌的公钥集合时，验证报暂不可用（strict 回 503），不再记成令牌无效；沿用入站事务令牌、请求又没带租户头时，按令牌里的租户取业务上下文。回滚：退回 `0.6.1`。
+
 ### 终端身份与 Memory 租户
 
 全部 `/api/agents/**` 由 utils 的资源服务器保护：只收 ai 经 RFC 8693 令牌交换取得的 Keycloak 令牌（受众 `github-ai-agent`、`azp=github-ai`、RS256），网关签给业务后端的 `github-api` 令牌 401，别的客户端签的 403。用户取令牌的 `user_id`，活动租户由 user 服务的业务上下文核实（`X-Tenant-Id` 只能选用户所属的租户，停用用户与他人租户 403）；`AgentRequestIdentity.current` 还要求请求正文的 user/tenant 与之一致，否则在模型/Memory 调用前 403。`X-Open-*` 等旧 HMAC 头一律不再起作用，`caller`、正文租户和 `sourceTenantId` 均不能建立用户授权；令牌不放入正文、返回 DTO、日志或异常。
