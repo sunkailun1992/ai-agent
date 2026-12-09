@@ -49,8 +49,8 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: sunkailun1992/utils
-          # Match com:utils:2.2.6 (with its traffic-canary and fleet-observability modules) exactly when dependency main advances.
-          ref: 266ada8015a0da485136b90d878063f9bc5ae234 # com:utils 2.2.6
+          # Match com:utils:2.3.0 (with its traffic-canary and fleet-observability modules) exactly when dependency main advances.
+          ref: c84bf06014f0ae54c2267ff9f52a4254531e5a3d # com:utils 2.3.0
           path: .ci-utils
 
       - name: Publish utils to Maven Local
