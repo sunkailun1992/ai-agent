@@ -107,7 +107,7 @@ ai:
 
 当前 fleet 的服务业务配置和 `{svc}-spring.yaml` 已统一放在 `DEFAULT_GROUP`。
 
-`0.3.0` 起 dev/test/prod 不再导入 `ai-model-secrets.yaml`。Google 的完整 `spring.ai.google.genai.api-key` 和 `chat.options.model` 由 `ai-agent-spring.yaml` 显式提供，代理模式使用 scoped virtual key，并在同一文件配置可选 `ai.agent.google.base-url`；不能只靠高优先级覆盖共享原始密钥。切换前须先完成服务配置的私有发布和读回，源码发布不代表运行配置已经迁移。
+`0.3.0` 起 dev/test/prod 不再导入 `ai-model-secrets.yaml`。Google 的完整 `spring.ai.google.genai.api-key` 和 `chat.model` 由 `ai-agent-spring.yaml` 显式提供，代理模式使用 scoped virtual key，并在同一文件配置可选 `ai.agent.google.base-url`；不能只靠高优先级覆盖共享原始密钥。切换前须先完成服务配置的私有发布和读回，源码发布不代表运行配置已经迁移。
 
 `ai-agent-spring.yaml` 的 Agent 参数片段：
 
@@ -161,10 +161,9 @@ spring:
         # 显式提供本服务凭据；代理使用 scoped virtual key，不使用管理 master key。
         api-key: ${GOOGLE_GENAI_API_KEY:}
         chat:
-          options:
-            # 必须匹配 key 授权的 native 物理模型，不依赖默认模型。
-            model: ${GOOGLE_GENAI_CHAT_MODEL:}
-            temperature: 0.3
+          # 必须匹配 key 授权的 native 物理模型，不依赖默认模型。
+          model: ${GOOGLE_GENAI_CHAT_MODEL:}
+          temperature: 0.3
 ai:
   agent:
     google:
@@ -247,7 +246,7 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 
 `0.6.2` 将 `com:utils` 升到 `2.2.6`（服务身份第三期终审修复）：本服务代码不变。取不到事务令牌的公钥集合时，验证报暂不可用（strict 回 503），不再记成令牌无效；沿用入站事务令牌、请求又没带租户头时，按令牌里的租户取业务上下文。回滚：退回 `0.6.1`。
 
-`0.6.3` 将 `com:utils` 升到 `2.3.0`，Spring Boot 升到 `4.1.3`、Spring Cloud 升到 `2025.1.5`（4.0.x 的免费支持 2026-12-31 结束）。Boot 4.1 把 OAuth2 资源服务器的自动配置拆成解码器与过滤器链两个类，测试里的类名一换二，行为不变。回滚：退回 `0.6.2`（Boot 4.0.9、utils 2.2.6）。
+`0.6.3` 将 `com:utils` 升到 `2.3.0`，Spring Boot 升到 `4.1.3`、Spring Cloud 升到 `2025.1.5`（4.0.x 的免费支持 2026-12-31 结束）。Boot 4.1 把 OAuth2 资源服务器的自动配置拆成解码器与过滤器链两个类，测试里的类名一换二，行为不变。Google 的模型名与输出上限改读 `spring.ai.google.genai.chat.model`、`spring.ai.google.genai.chat.max-output-tokens`（Spring AI 2.0 弃用 `chat.options.*`），不再读旧键；Nacos 的 `ai-agent-spring.yaml` 已同步改键。回滚：退回 `0.6.2`（Boot 4.0.9、utils 2.2.6），`ai-agent-spring.yaml` 的模型键一并退回 `chat.options.model`。
 
 ### 终端身份与 Memory 租户
 

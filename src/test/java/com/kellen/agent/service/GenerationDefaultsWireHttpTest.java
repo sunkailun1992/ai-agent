@@ -12,14 +12,22 @@ import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -36,7 +44,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** 真实 Spring Boot 绑定、生产 Provider、Spring AI/OpenAI SDK 与自有回环 HTTP；不访问厂商。 */
 @Timeout(15)
@@ -227,6 +238,37 @@ class GenerationDefaultsWireHttpTest {
         }
     }
 
+    @Test void googleModelAndOutputCapBindFromChatKeys() {
+        context("google", "DEFAULT").withPropertyValues("spring.ai.google.genai.chat.model=synthetic-google-model",
+                "spring.ai.google.genai.chat.max-output-tokens=3072").run(context -> {
+            assertThat(context).hasNotFailed();
+            var selection = context.getBean(AiChatClientProvider.class).selection("google");
+            assertThat(selection.model()).isEqualTo("synthetic-google-model");
+            assertThat(selection.chatClient().prompt("synthetic-input").call().content()).isEqualTo(ANSWER);
+            assertThat(googlePrompt(context).getOptions().getMaxTokens()).isEqualTo(3072);
+            assertThat(received).isEmpty();
+        });
+    }
+
+    @Test void legacyOptionsKeysAreNotRead() {
+        context("google", "DEFAULT").withPropertyValues("spring.ai.google.genai.chat.options.model=legacy-model",
+                "spring.ai.google.genai.chat.options.maxOutputTokens=3072").run(context -> {
+            assertThat(context).hasNotFailed();
+            var selection = context.getBean(AiChatClientProvider.class).selection("google");
+            assertThat(selection.model()).isEqualTo("gemini-3.1-flash-lite");
+            assertThat(selection.chatClient().prompt("synthetic-input").call().content()).isEqualTo(ANSWER);
+            assertThat(googlePrompt(context).getOptions().getMaxTokens()).isEqualTo(8192);
+            assertThat(received).isEmpty();
+        });
+    }
+
+    /** 取模拟 Google 模型收到的唯一一次 Prompt；ChatClient 已把 Provider 的默认选项合并进去。 */
+    private static Prompt googlePrompt(AssertableApplicationContext context) {
+        ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
+        verify(context.getBean(ChatModel.class)).call(prompt.capture());
+        return prompt.getValue();
+    }
+
     private String invoke(ChatClient client, boolean stream) {
         if (stream) return String.join("", client.prompt("synthetic-input").stream().content().collectList().block(Duration.ofSeconds(8)));
         return client.prompt("synthetic-input").call().content();
@@ -260,6 +302,13 @@ class GenerationDefaultsWireHttpTest {
     @Import(AiChatClientProvider.class)
     static class Beans {
         @Bean ObservationRegistry observationRegistry() { return ObservationRegistry.create(); }
-        @Bean ChatClient.Builder googleBuilder() { return ChatClient.builder(mock(ChatModel.class)); }
+        /** Spring AI 2.0 的 ChatClient 以模型自己的 getOptions() 为底合并默认选项，所以照真实 Google 模型返回空的 GoogleGenAiChatOptions。 */
+        @Bean ChatModel googleChatModel() {
+            ChatModel model = mock(ChatModel.class);
+            when(model.getOptions()).thenReturn(GoogleGenAiChatOptions.builder().build());
+            when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(new Generation(new AssistantMessage(ANSWER)))));
+            return model;
+        }
+        @Bean ChatClient.Builder googleBuilder(ChatModel googleChatModel) { return ChatClient.builder(googleChatModel); }
     }
 }

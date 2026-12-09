@@ -28,14 +28,13 @@ spring:
         # 代理模式填本工作负载、环境、模型和路由限定的虚拟密钥；不使用管理 master key。
         api-key: ${GOOGLE_GENAI_API_KEY:}
         chat:
-          options:
-            # 显式填写与该 key 权限相符的 native 物理模型；不依赖 SDK 默认模型。
-            model: ${GOOGLE_GENAI_CHAT_MODEL:}
+          # 显式填写与该 key 权限相符的 native 物理模型；不依赖 SDK 默认模型。
+          model: ${GOOGLE_GENAI_CHAT_MODEL:}
 ```
 
 Google SDK 拼接规则为 `baseUrl + / + apiVersion + / + models/{model}:方法`。因此代理前缀 `.../gemini` 会得到 `.../gemini/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent?alt=sse`。末尾 `/` 被规范化；不自动删除 URI 中已经误填的 `/v1beta`。未配置 base URL 时，SDK 的原有官方入口/版本和认证选择保留；Vertex 模式仍支持原 project/location/credentials-uri，但配置代理前缀时在读取 credentials 之前拒绝。
 
-`spring.ai.google.genai.chat.options.model` 保持既有模型字段，须与 `api-key` 一并在服务配置中明确提供；native pass-through 使用物理模型路径，不能假定管理台 alias 会重写它。Google 自动配置直接绑定 `spring.ai.google.genai.*`，不依赖共享 dataId 名称。Developer API 缺少 key 且未配置有效 Vertex project/location 时，生产 Client factory 启动失败；不能借测试 application.yml 或操作系统环境中的其它 key 证明迁移完成。现有 `ai.agent.google.thinking.*` 的来源、含义与默认值不变，业务提示词/角色继续由 Nacos Prompt Registry 管理。
+`spring.ai.google.genai.chat.model` 是模型字段（Spring AI 2.0 起取代已弃用的 `chat.options.model`），须与 `api-key` 一并在服务配置中明确提供；native pass-through 使用物理模型路径，不能假定管理台 alias 会重写它。Google 自动配置直接绑定 `spring.ai.google.genai.*`，不依赖共享 dataId 名称。Developer API 缺少 key 且未配置有效 Vertex project/location 时，生产 Client factory 启动失败；不能借测试 application.yml 或操作系统环境中的其它 key 证明迁移完成。现有 `ai.agent.google.thinking.*` 的来源、含义与默认值不变，业务提示词/角色继续由 Nacos Prompt Registry 管理。
 
 ## 一次尝试与取消
 

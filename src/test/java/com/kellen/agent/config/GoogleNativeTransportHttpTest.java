@@ -140,7 +140,7 @@ class GoogleNativeTransportHttpTest {
                 GoogleStreamingTransportConfiguration.class, GoogleGenAiChatAutoConfiguration.class))
                 .withUserConfiguration(Tools.class)
                 .withPropertyValues("spring.ai.google.genai.api-key=" + KEY,
-                        "spring.ai.google.genai.chat.options.model=fixture", "ai.agent.google.base-url=" + base);
+                        "spring.ai.google.genai.chat.model=fixture", "ai.agent.google.base-url=" + base);
     }
 
     private Client checkedClient(Client client) {

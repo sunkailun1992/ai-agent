@@ -51,8 +51,8 @@ public class AiChatClientProvider {
     public AiChatClientProvider(ChatClient.Builder googleBuilder,
                                 AgentProperties properties,
                                 ObservationRegistry observationRegistry,
-                                @Value("${spring.ai.google.genai.chat.options.model:gemini-3.1-flash-lite}") String googleModel,
-                                @Value("${spring.ai.google.genai.chat.options.maxOutputTokens:8192}") int googleMaxOutputTokens) {
+                                @Value("${spring.ai.google.genai.chat.model:gemini-3.1-flash-lite}") String googleModel,
+                                @Value("${spring.ai.google.genai.chat.max-output-tokens:8192}") int googleMaxOutputTokens) {
         this.observationRegistry = observationRegistry;
         this.defaultProvider = normalizeProviderOrFallback(properties.provider());
         this.googleModel = googleModel;
