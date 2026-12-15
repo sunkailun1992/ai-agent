@@ -246,7 +246,7 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 
 `0.6.2` 将 `com:utils` 升到 `2.2.6`（服务身份第三期终审修复）：本服务代码不变。取不到事务令牌的公钥集合时，验证报暂不可用（strict 回 503），不再记成令牌无效；沿用入站事务令牌、请求又没带租户头时，按令牌里的租户取业务上下文。回滚：退回 `0.6.1`。
 
-`0.6.3` 将 `com:utils` 升到 `2.3.0`，Spring Boot 升到 `4.1.3`、Spring Cloud 升到 `2025.1.5`（4.0.x 的免费支持 2026-12-31 结束）。Boot 4.1 把 OAuth2 资源服务器的自动配置拆成解码器与过滤器链两个类，测试里的类名一换二，行为不变。Google 的模型名与输出上限改读 `spring.ai.google.genai.chat.model`、`spring.ai.google.genai.chat.max-output-tokens`（Spring AI 2.0 弃用 `chat.options.*`），不再读旧键；Nacos 的 `ai-agent-spring.yaml` 已同步改键。回滚：退回 `0.6.2`（Boot 4.0.9、utils 2.2.6），`ai-agent-spring.yaml` 的模型键一并退回 `chat.options.model`。
+`0.6.3` 将 `com:utils` 升到 `2.3.0`，Spring Boot 升到 `4.1.3`、Spring Cloud 升到 `2025.1.5`（4.0.x 的免费支持 2026-12-31 结束）。Boot 4.1 把 OAuth2 资源服务器的自动配置拆成解码器与过滤器链两个类，测试里的类名一换二，行为不变。Google 的模型名与输出上限改读 `spring.ai.google.genai.chat.model`、`spring.ai.google.genai.chat.max-output-tokens`（Spring AI 2.0 弃用 `chat.options.*`），不再读旧键；Nacos 的 `ai-agent-spring.yaml` 已同步改键。回滚：只撤升 Boot 的提交（`e014546`），回到 Boot 4.0.9、utils 2.2.6，按新的补丁号发布，不复用 `0.6.2`；模型键的改动不撤，Nacos 也不用改。
 
 `0.6.4` 将 `com:utils` 升到 `2.4.0`（S3 兼容存储改用 AWS SDK v2、删除 MinIO，本服务不用对象存储）：生产代码、接口与配置不变。表结构与 AgentCard 注册两类测试移到 `src/integrationTest`，改由 CI 起临时 PostgreSQL 18 与 Nacos 容器（开着客户端鉴权），第一次在 CI 上实际执行；不再需要 NAS 上的测试库、Nacos 和 `FLEET_PG_TEST`、`NACOS_A2A` 开头的环境变量。CI 逐类核对实际执行数，有跳过就失败；本机没有 Docker 时整类跳过。回滚：退回 `0.6.3`（utils 2.3.0），没有数据库变更。
 
