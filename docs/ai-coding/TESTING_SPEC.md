@@ -42,3 +42,9 @@
 ```bash
 ./gradlew clean test
 ```
+
+## 外部环境
+
+- 用到中间件的测试一律是 `src/integrationTest` 里以 `IT` 结尾的容器测试，由 fleet-test-support 起临时容器，只在 CI 上实际跑；本机没有 Docker 时整类跳过。
+- 不再有连 NAS 的环境变量开关，也不需要测试凭据。
+- 涉及网络、并发、超时的容器测试，合入前在分支上用 `workflow_dispatch` 连跑三次，全绿才合（代替本机连续三轮）。

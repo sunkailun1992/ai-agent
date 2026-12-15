@@ -17,6 +17,7 @@ jobs:
   build-test-security:
     name: Build, Test, and Security Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -50,8 +51,8 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: sunkailun1992/utils
-          # Match com:utils:2.3.0 (with its traffic-canary and fleet-observability modules) exactly when dependency main advances.
-          ref: c84bf06014f0ae54c2267ff9f52a4254531e5a3d # com:utils 2.3.0
+          # Match com:utils:2.4.0 (with its traffic-canary and fleet-observability modules) exactly when dependency main advances.
+          ref: 8a21f84aac1f44b7b6b9b1a8afe314c91f7caa8e # com:utils 2.4.0
           path: .ci-utils
 
       - name: Publish utils to Maven Local
@@ -66,6 +67,25 @@ jobs:
 
       - name: Test
         run: ./gradlew test
+
+      # 容器集成测试（src/integrationTest 里的 *IT，连 Testcontainers 起的 PostgreSQL 与 Nacos）：CI 里必须实际运行。
+      - name: Integration tests
+        run: ./gradlew integrationTest
+
+      # 逐个 IT 类打印计数；缺报告、有跳过（如 Docker 不可用）、零用例或 *IT 放错源码集都判失败。
+      - name: Integration test summary
+        run: python3 scripts/check-integration-tests.py
+
+      # 测试失败时上传测试报告，便于排查；只保留 7 天。
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports
+          path: |
+            build/reports/tests/
+            build/test-results/
+          retention-days: 7
 
       - name: Secret warning scan
         run: bash scripts/check-secrets.sh
