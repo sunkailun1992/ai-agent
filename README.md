@@ -38,9 +38,22 @@
 必须配套升级 AI 与 Agent 后再验收。新版 AI 先上线可防止旧协议被当成成功，但旧 Agent
 仍可能在响应被拒绝前执行模型；协议拒绝不等于供应商从未执行。回滚也应按配对版本执行。
 
+`0.6.5` 起流里还有心跳（服务间熔断设计稿“流式对话”）：收到请求就回响应头和第一行 `:keep-alive`（以冒号开头的 SSE 注释，
+没有 `data`），之后每 15 秒一行，原来的流结束、报错或取消时一起停。取记忆、取附件、打开模型的流在另一个线程上做，
+不再压在响应头前面；身份、灰度和链路仍在接口线程上取好再带过去。客户端按 SSE 标准忽略注释，只读 `data` 的旧调用方不受影响。
+
+| ai | ai-agent | 心跳相关的行为 |
+|---|---|---|
+| utils 2.5.0 起 | `0.6.5` 起 | ai 等响应头最多 8 秒、正文最多 45 秒没数据；心跳保活，模型想得久也不断 |
+| utils 2.5.0 起 | `0.6.5` 以前 | 没有心跳，响应头要等第一段文字才发：第一段文字 8 秒内没出来、或两段文字间隔超过 45 秒，ai 就断开这一轮 |
+| 2.5.0 以前 | `0.6.5` 起 | ai 跳过注释，行为同以前 |
+
+所以上线时 ai-agent 先于 ai 重启；ai-agent 升级前不要单独重启 ai。
+
 `PatientAnalysisErrorHttpTest` 使用真实 Spring HTTP、Controller、Service、ChatClient 与模型替身，
 覆盖正常、执行失败、部分输出后失败及协议拒绝；`PatientAnalysisCancellationHttpTest`
-继续验证活动模型 HTTP 取消。默认测试不调用真实模型。
+继续验证活动模型 HTTP 取消；`PatientAnalysisHeartbeatHttpTest` 验证取记忆卡住时已收到响应头和第一行心跳，
+以及换线程后取记忆用的仍是本请求的身份、租户、灰度和链路。默认测试不调用真实模型。
 
 ## 当前依赖边界
 
@@ -249,6 +262,16 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 `0.6.3` 将 `com:utils` 升到 `2.3.0`，Spring Boot 升到 `4.1.3`、Spring Cloud 升到 `2025.1.5`（4.0.x 的免费支持 2026-12-31 结束）。Boot 4.1 把 OAuth2 资源服务器的自动配置拆成解码器与过滤器链两个类，测试里的类名一换二，行为不变。Google 的模型名与输出上限改读 `spring.ai.google.genai.chat.model`、`spring.ai.google.genai.chat.max-output-tokens`（Spring AI 2.0 弃用 `chat.options.*`），不再读旧键；Nacos 的 `ai-agent-spring.yaml` 已同步改键。回滚：只撤升 Boot 的提交（`e014546`），回到 Boot 4.0.9、utils 2.2.6，按新的补丁号发布，不复用 `0.6.2`；模型键的改动不撤，Nacos 也不用改。
 
 `0.6.4` 将 `com:utils` 升到 `2.4.0`（S3 兼容存储改用 AWS SDK v2、删除 MinIO，本服务不用对象存储）：生产代码、接口与配置不变。表结构与 AgentCard 注册两类测试移到 `src/integrationTest`，改由 CI 起临时 PostgreSQL 18 与 Nacos 容器（开着客户端鉴权），第一次在 CI 上实际执行；不再需要 NAS 上的测试库、Nacos 和 `FLEET_PG_TEST`、`NACOS_A2A` 开头的环境变量。CI 逐类核对实际执行数，有跳过就失败；本机没有 Docker 时整类跳过。回滚：退回 `0.6.3`（utils 2.3.0），没有数据库变更。
+
+`0.6.5` 将 `com:utils` 升到 `2.5.0`（服务间熔断限流，设计稿见 kellen-workspace `docs/superpowers/specs/2026-12-15-service-resilience-design.md`）：
+- 流式接口收到请求就回响应头和第一行心跳，之后每 15 秒一行；取记忆、取附件、打开模型的流换到 `boundedElastic` 线程上做（见上文“SSE 执行结果与版本配对”）。
+- 模型连续 180 秒没有任何返回（正文、思考内容都算，开头等第一块也算）就取消这一轮，流以错误事件结束，指标 `ai.agent.model.call` 记 `failure`，另记一行 WARN（`event=ai.model.idle_timeout`，只有供应商、模型名和时限）。只限两次返回的间隔，不限总时长；Gemini 的连接设置和 DeepSeek、Qwen 整次调用 180 秒的设置不动。
+- 取附件：连接 5 秒、读 15 秒（读超时限两次收到数据的间隔），原来不限时。
+- 三个新键 `ai.agent.model-idle-timeout`、`ai.agent.attachment.connect-timeout`、`ai.agent.attachment.read-timeout` 都有缺省值，Nacos 不用加；要改写进 `ai-agent-spring.yaml` 并重启，见 [`docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md`](docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md)。
+- 借数据库连接最多等 1000 毫秒（原 3000）。
+- utils 2.5.0 本身：经 Dubbo 调 ai-memory、经内部 HTTP 申请事务令牌和取事务令牌公钥，都加了按目标的熔断和并发上限，由 Nacos `fleet.resilience.mode` 控制（缺省 `off`，模板 `observe`）；内部 HTTP 的各段超时和取 Keycloak 公钥的超时（连接 2 秒、读 5 秒）不随开关变。熔断打开或并发满时，取记忆照原有降级跳过记忆上下文（灰度请求照旧报错）。提供方的异常出口统一整形，ai-memory 的原始异常不再传到本服务（本服务只按失败处理）。
+- 对使用方：ai 不用改也能用（注释被跳过）；新版 ai 要配本版才不会在 8 秒、45 秒处断开，所以 ai-agent 先于 ai 重启。
+- 回滚：先把 `fleet.resilience.mode` 切回 `observe` 或 `off`（立即生效），再退版本：ai 先退回 utils 2.4.0 的版本，再把本服务退回 `0.6.4`（utils 2.4.0），顺序与上线相反（新版 ai 配旧版本服务会在 8 秒、45 秒处断开）。没有数据库变更，Nacos 里多出来的键旧版会忽略。
 
 ### 终端身份与 Memory 租户
 

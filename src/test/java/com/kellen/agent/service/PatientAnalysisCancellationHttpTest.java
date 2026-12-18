@@ -166,7 +166,7 @@ class PatientAnalysisCancellationHttpTest {
             HttpResponse<java.io.InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             assertThat(response.statusCode()).isEqualTo(200);
             try (var reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
-                assertThat(reader.readLine()).contains("synthetic-active-token");
+                assertThat(firstEventLine(reader)).contains("synthetic-active-token");
                 assertThat(model.completed).hasValue(0); assertThat(model.cancelled).hasValue(0);
                 assertThat(sent.get()).isPositive();
             }
@@ -188,6 +188,16 @@ class PatientAnalysisCancellationHttpTest {
             assertThat(call.getAttributes().get(AttributeKey.booleanKey("fleet.ai.usage.final"))).isFalse();
             assertThat(fields.toString()).doesNotContain("synthetic-private-input", "synthetic-private-system", "synthetic-active-token");
         }
+    }
+
+    /** 先跳过心跳注释（:keep-alive）和空行，再读第一行事件。 */
+    private static String firstEventLine(BufferedReader reader) throws IOException {
+        String line = reader.readLine();
+        while (line != null && (line.isEmpty() || line.startsWith(":"))) {
+            assertThat(line).isIn("", ":keep-alive");
+            line = reader.readLine();
+        }
+        return line;
     }
 
     private ch.qos.logback.classic.Logger logger() {

@@ -2,6 +2,7 @@ package com.kellen.agent.service;
 
 import com.kellen.traffic.CanaryContext;
 
+import com.kellen.agent.config.AgentProperties;
 import com.kellen.agent.dto.AgentChatRequest;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
@@ -13,7 +14,7 @@ import com.kellen.rpc.memory.MemoryRetrievalRpcRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.core.io.UrlResource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.MimeType;
 import org.springframework.util.MimeTypeUtils;
@@ -39,15 +40,52 @@ public class PatientAnalysisAgentService {
     private final AiPromptProvider promptProvider;
     private final AiModelCallObserver modelCallObserver;
     private final MemoryAgentClient memoryAgentClient;
+    private final AgentProperties.AttachmentProperties attachment;
 
+    /**
+     * 给 Spring 用：取附件的超时取 {@code ai.agent.attachment.*}。
+     *
+     * @param aiChatClientProvider 模型客户端
+     * @param promptProvider       Prompt 来源
+     * @param modelCallObserver    模型调用观测
+     * @param memoryAgentClient    ai-memory 客户端
+     * @param properties           Agent 配置
+     */
+    @Autowired
+    public PatientAnalysisAgentService(AiChatClientProvider aiChatClientProvider,
+                                       AiPromptProvider promptProvider,
+                                       AiModelCallObserver modelCallObserver,
+                                       MemoryAgentClient memoryAgentClient,
+                                       AgentProperties properties) {
+        this(aiChatClientProvider, promptProvider, modelCallObserver, memoryAgentClient, properties.attachment());
+    }
+
+    /**
+     * 不经 Spring 构造时用：取附件用缺省超时，连接 5 秒、读 15 秒。
+     *
+     * @param aiChatClientProvider 模型客户端
+     * @param promptProvider       Prompt 来源
+     * @param modelCallObserver    模型调用观测
+     * @param memoryAgentClient    ai-memory 客户端
+     */
     public PatientAnalysisAgentService(AiChatClientProvider aiChatClientProvider,
                                        AiPromptProvider promptProvider,
                                        AiModelCallObserver modelCallObserver,
                                        MemoryAgentClient memoryAgentClient) {
+        this(aiChatClientProvider, promptProvider, modelCallObserver, memoryAgentClient,
+                AgentProperties.AttachmentProperties.DEFAULTS);
+    }
+
+    private PatientAnalysisAgentService(AiChatClientProvider aiChatClientProvider,
+                                        AiPromptProvider promptProvider,
+                                        AiModelCallObserver modelCallObserver,
+                                        MemoryAgentClient memoryAgentClient,
+                                        AgentProperties.AttachmentProperties attachment) {
         this.aiChatClientProvider = aiChatClientProvider;
         this.promptProvider = promptProvider;
         this.modelCallObserver = modelCallObserver;
         this.memoryAgentClient = memoryAgentClient;
+        this.attachment = attachment;
     }
 
     /**
@@ -155,7 +193,8 @@ public class PatientAnalysisAgentService {
                 throw new IllegalArgumentException("unsupported media url scheme: " + uri.getScheme());
             }
             MimeType mimeType = MimeTypeUtils.parseMimeType(input.mimeType().trim());
-            return new AgentMedia(mimeType, new UrlResource(uri.toURL()));
+            return new AgentMedia(mimeType,
+                    new TimeoutUrlResource(uri.toURL(), attachment.connectTimeout(), attachment.readTimeout()));
         } catch (MalformedURLException | IllegalArgumentException exception) {
             throw new IllegalArgumentException("invalid media input: " + safeName(input), exception);
         }
@@ -172,6 +211,6 @@ public class PatientAnalysisAgentService {
         return value.trim();
     }
 
-    private record AgentMedia(MimeType mimeType, UrlResource resource) {
+    private record AgentMedia(MimeType mimeType, TimeoutUrlResource resource) {
     }
 }

@@ -1,10 +1,12 @@
 package com.kellen.agent.service;
 
+import com.kellen.agent.config.AgentProperties;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.function.Function;
@@ -24,17 +26,42 @@ import reactor.core.publisher.Flux;
 public class AiModelCallObserver {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AiModelCallObserver.class);
+    private static final String TRACER_NAME = "com.kellen.ai-agent";
     private final MeterRegistry meterRegistry;
     private final Tracer tracer;
+    private final Duration modelIdleTimeout;
 
+    /**
+     * 给 Spring 用：模型无返回的时限取 {@code ai.agent.model-idle-timeout}。
+     *
+     * @param meterRegistry 指标
+     * @param properties    Agent 配置
+     */
     @Autowired
+    public AiModelCallObserver(MeterRegistry meterRegistry, AgentProperties properties) {
+        this(meterRegistry, GlobalOpenTelemetry.getTracer(TRACER_NAME), properties.modelIdleTimeout());
+    }
+
+    /**
+     * 不经 Spring 构造时用：模型无返回的时限取缺省的 180 秒。
+     *
+     * @param meterRegistry 指标
+     */
     public AiModelCallObserver(MeterRegistry meterRegistry) {
-        this(meterRegistry, GlobalOpenTelemetry.getTracer("com.kellen.ai-agent"));
+        this(meterRegistry, GlobalOpenTelemetry.getTracer(TRACER_NAME));
     }
 
     AiModelCallObserver(MeterRegistry meterRegistry, Tracer tracer) {
+        this(meterRegistry, tracer, AgentProperties.DEFAULT_MODEL_IDLE_TIMEOUT);
+    }
+
+    AiModelCallObserver(MeterRegistry meterRegistry, Tracer tracer, Duration modelIdleTimeout) {
+        if (modelIdleTimeout == null || modelIdleTimeout.isZero() || modelIdleTimeout.isNegative()) {
+            throw new IllegalArgumentException("modelIdleTimeout 必须大于 0");
+        }
         this.meterRegistry = meterRegistry;
         this.tracer = tracer;
+        this.modelIdleTimeout = modelIdleTimeout;
     }
 
     /** 只记录固定执行元数据；异常只标记失败，不能交给 span.recordException 采集原文。 */
@@ -89,7 +116,11 @@ public class AiModelCallObserver {
         return observePromptStream(provider, model, operation, () -> prompt, ignored -> invocation.get());
     }
 
-    /** 每次订阅持有自己的 Prompt 快照、响应元数据与终态，不跨请求复用可变累积器。 */
+    /**
+     * 每次订阅持有自己的 Prompt 快照、响应元数据与终态，不跨请求复用可变累积器。
+     * <p>模型的流连续 {@code ai.agent.model-idle-timeout}（默认 180 秒）没有任何返回就取消、以 {@link TimeoutException} 结束，
+     * 记 failure；开头等第一块也算。时限加在模型的原始流上，调用方取文字之前，所以只有思考内容、没有正文的块也算有返回。</p>
+     */
     public <T> Flux<T> observePromptStream(String provider, String model, String operation, Supplier<AiPromptSnapshot> promptSource,
                                            Function<AiPromptSnapshot, Flux<T>> invocation) {
         Context parent = Context.current();
@@ -121,11 +152,22 @@ public class AiModelCallObserver {
                     source.subscribe(subscriber);
                 }
             });
-            return scoped.doOnNext(metadata::accept)
+            return scoped.timeout(modelIdleTimeout, Flux.defer(() -> idleTimeout(provider, model)))
+                    .doOnNext(metadata::accept)
                     .doOnComplete(() -> finishOnce(finished, execution, span, provider, model, operation, prompt, metadata, "success", startedAt))
                     .doOnError(error -> finishOnce(finished, execution, span, provider, model, operation, prompt, metadata, "failure", startedAt))
                     .doOnCancel(() -> finishOnce(finished, execution, span, provider, model, operation, prompt, metadata, "cancelled", startedAt));
         });
+    }
+
+    /** 时限到了：模型的流已被取消，这里只记一行并换成 {@link TimeoutException}；不记模型返回的内容。 */
+    private <T> Flux<T> idleTimeout(String provider, String model) {
+        long millis = modelIdleTimeout.toMillis();
+        String limit = millis % 1000 == 0 ? millis / 1000 + " 秒" : millis + " 毫秒";
+        log.atWarn().addKeyValue("event", "ai.model.idle_timeout").addKeyValue("ai_provider", safe(provider))
+                .addKeyValue("ai_model", safe(model)).addKeyValue("idle_timeout_ms", millis)
+                .log("模型连续 {}没有任何返回，结束本次调用", limit);
+        return Flux.error(new TimeoutException("模型连续 " + limit + "没有任何返回"));
     }
 
     private Span executionSpan(String provider, String model, String operation, AiPromptSnapshot prompt) {

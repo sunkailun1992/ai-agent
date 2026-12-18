@@ -10,22 +10,44 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+import com.kellen.agent.config.AgentProperties;
+import com.kellen.agent.dto.AgentChatRequest;
+import com.kellen.agent.memory.MemoryAgentClient;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.DefaultUsage;
+import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.time.Duration;
 
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** 观测真实流终态、父上下文及取消行为；仅在测试中建立 SDK。 */
 class AiModelCallObserverTests {
+
+    /** 虚拟时间下的用例只防卡死：期望的结束没来就判失败，不能一直等。 */
+    private static final Duration HANG_GUARD = Duration.ofSeconds(10);
+
     @Test void concurrentStreamsKeepReportedUsageAndParentsSeparate() {
         var exporter = InMemorySpanExporter.create();
         try (var provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()) {
@@ -170,6 +192,126 @@ class AiModelCallObserverTests {
                     .subscribeOn(worker).block()).isFalse();
         } finally {
             worker.dispose();
+        }
+    }
+
+    /** 模型想得久：60 秒没有返回不算卡住（设计稿验收第 9 条），缺省时限 180 秒只限两次返回的间隔。 */
+    @Test void sixtySilentSecondsAreFine() {
+        var exporter = InMemorySpanExporter.create();
+        try (var provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()) {
+            var registry = new SimpleMeterRegistry();
+            var observer = new AiModelCallObserver(registry, provider.get("test"));
+            StepVerifier.withVirtualTime(() -> observer.observeStream("qwen", "test-model", "patient_analysis",
+                            () -> Flux.concat(Mono.delay(Duration.ofSeconds(60)).thenReturn("first"),
+                                    Mono.delay(Duration.ofSeconds(60)).thenReturn("second"))))
+                    .expectSubscription()
+                    .expectNoEvent(Duration.ofSeconds(60)).expectNext("first")
+                    .expectNoEvent(Duration.ofSeconds(60)).expectNext("second")
+                    .expectComplete()
+                    .verify(HANG_GUARD);
+            assertThat(registry.get("ai.agent.model.call").tag("outcome", "success").timer().count()).isEqualTo(1);
+            assertThat(registry.find("ai.agent.model.call").tag("outcome", "failure").timer()).isNull();
+        }
+    }
+
+    /** 缺省时限：开头或两次返回之间连续 180 秒没有任何返回，就取消模型调用并以 TimeoutException 结束，记 failure。 */
+    @Test void threeSilentMinutesEndTheCall() {
+        var exporter = InMemorySpanExporter.create();
+        try (var provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()) {
+            var registry = new SimpleMeterRegistry();
+            var observer = new AiModelCallObserver(registry, provider.get("test"));
+            var cancelled = new AtomicInteger();
+            StepVerifier.withVirtualTime(() -> observer.observeStream("qwen", "test-model", "patient_analysis",
+                            () -> Flux.just("first").concatWith(Flux.<String>never()).doOnCancel(cancelled::incrementAndGet)))
+                    .expectNext("first")
+                    .expectNoEvent(Duration.ofSeconds(179))
+                    .thenAwait(Duration.ofSeconds(1))
+                    .expectError(TimeoutException.class)
+                    .verify(HANG_GUARD);
+            StepVerifier.withVirtualTime(() -> observer.observeStream("qwen", "test-model", "patient_analysis",
+                            () -> Flux.<String>never().doOnCancel(cancelled::incrementAndGet)))
+                    .expectSubscription()
+                    .expectNoEvent(Duration.ofSeconds(179))
+                    .thenAwait(Duration.ofSeconds(1))
+                    .expectError(TimeoutException.class)
+                    .verify(HANG_GUARD);
+            assertThat(cancelled).as("模型的流必须收到取消，不能只是下游不再等").hasValue(2);
+            assertThat(registry.get("ai.agent.model.call").tag("outcome", "failure").timer().count()).isEqualTo(2);
+            assertThat(registry.find("ai.agent.model.call").tag("outcome", "cancelled").timer()).isNull();
+            assertThat(models(exporter)).extracting(span -> span.getAttributes().get(AttributeKey.stringKey("outcome")))
+                    .containsExactly("failure", "failure");
+        }
+    }
+
+    /** 时限可调：给测试或 Nacos 改的值照用。 */
+    @Test void theIdleLimitFollowsTheConfiguredValue() {
+        var exporter = InMemorySpanExporter.create();
+        try (var provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()) {
+            var observer = new AiModelCallObserver(new SimpleMeterRegistry(), provider.get("test"), Duration.ofSeconds(20));
+            StepVerifier.withVirtualTime(() -> observer.observeStream("qwen", "test-model", "patient_analysis", Flux::<String>never))
+                    .expectSubscription()
+                    .expectNoEvent(Duration.ofSeconds(19))
+                    .thenAwait(Duration.ofSeconds(1))
+                    .expectError(TimeoutException.class)
+                    .verify(HANG_GUARD);
+        }
+    }
+
+    /** 经 Spring 建的观测服务用 {@code ai.agent.model-idle-timeout} 配的值，不是缺省的 180 秒。 */
+    @Test void springUsesTheConfiguredIdleLimit() {
+        new ApplicationContextRunner().withUserConfiguration(ObserverConfig.class)
+                .withPropertyValues("ai.agent.model-idle-timeout=20s").run(context -> {
+                    var observer = context.getBean(AiModelCallObserver.class);
+                    StepVerifier.withVirtualTime(() -> observer.observeStream("qwen", "test-model", "patient_analysis",
+                                    Flux::<String>never))
+                            .expectSubscription()
+                            .expectNoEvent(Duration.ofSeconds(19))
+                            .thenAwait(Duration.ofSeconds(1))
+                            .expectError(TimeoutException.class)
+                            .verify(HANG_GUARD);
+                });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(AgentProperties.class)
+    @Import(AiModelCallObserver.class)
+    static class ObserverConfig {
+        @Bean SimpleMeterRegistry metrics() { return new SimpleMeterRegistry(); }
+    }
+
+    /**
+     * 思考内容也算有返回：时限加在模型的原始流上、患者分析取文字之前。经真实的患者分析 service 与 ChatClient，
+     * 模型每 100 秒只来一块思考内容、没有正文，下游 10 分钟收不到一个字，这一轮也不结束。
+     */
+    @Test void thinkingCountsAsActivity() {
+        var exporter = InMemorySpanExporter.create();
+        try (var provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()) {
+            var registry = new SimpleMeterRegistry();
+            var thinkingChunks = new AtomicInteger();
+            ChatModel thinkingModel = new ChatModel() {
+                @Override public ChatResponse call(Prompt prompt) { throw new UnsupportedOperationException(); }
+                @Override public Flux<ChatResponse> stream(Prompt prompt) {
+                    return Flux.interval(Duration.ofSeconds(100)).map(tick -> {
+                        thinkingChunks.incrementAndGet();
+                        return new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("")
+                                .properties(Map.of("reasoningContent", "synthetic-thinking")).build())));
+                    });
+                }
+            };
+            var clients = mock(AiChatClientProvider.class);
+            when(clients.selection("qwen")).thenReturn(
+                    new AiChatClientProvider.CurrentClient("qwen", "test-model", ChatClient.create(thinkingModel)));
+            var service = new PatientAnalysisAgentService(clients, new AiPromptProvider(key -> Optional.of("synthetic-prompt")),
+                    new AiModelCallObserver(registry, provider.get("test")), mock(MemoryAgentClient.class));
+            StepVerifier.withVirtualTime(() -> service.stream(new AgentChatRequest("session", "qwen", "synthetic-system",
+                            "synthetic-user", "", "", "", List.of(), "test", "trace", "", "", "", "")))
+                    .expectSubscription()
+                    .expectNoEvent(Duration.ofMinutes(10))
+                    .thenCancel()
+                    .verify(HANG_GUARD);
+            assertThat(thinkingChunks).hasValue(6);
+            assertThat(registry.find("ai.agent.model.call").tag("outcome", "failure").timer()).isNull();
+            assertThat(registry.get("ai.agent.model.call").tag("outcome", "cancelled").timer().count()).isEqualTo(1);
         }
     }
 

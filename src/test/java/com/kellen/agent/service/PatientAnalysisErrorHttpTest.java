@@ -59,7 +59,10 @@ class PatientAnalysisErrorHttpTest {
         var response = post("typed-sse-v1");
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("X-AI-Stream-Protocol")).contains("typed-sse-v1");
-        assertThat(response.body()).contains("event:error", "data:[AI Agent 调用失败] 请稍后重试")
+        var events = eventLines(response);
+        assertThat(events).containsSubsequence("event:error", "data:[AI Agent 调用失败] 请稍后重试");
+        assertThat(events).filteredOn("event:error"::equals).hasSize(1);
+        assertThat(String.join("\n", events))
                 .doesNotContain("synthetic-private-provider-error", "synthetic-private-input", "id:");
         assertThat(metrics.get("ai.agent.model.call").tag("outcome", "failure").timer().count()).isEqualTo(1);
         assertThat(metrics.find("ai.agent.model.call").tag("outcome", "success").timer()).isNull();
@@ -68,25 +71,26 @@ class PatientAnalysisErrorHttpTest {
     @Test void partialOutputEndsWithAnErrorEvent() throws Exception {
         model.output = Flux.just(text("synthetic-partial"))
                 .concatWith(Flux.error(new IllegalStateException("synthetic-private-provider-error")));
-        var response = post("typed-sse-v1");
-        assertThat(response.body()).containsSubsequence("data:synthetic-partial", "event:error",
+        var events = eventLines(post("typed-sse-v1"));
+        assertThat(events).containsSubsequence("data:synthetic-partial", "event:error",
                 "data:[AI Agent 调用失败] 请稍后重试");
-        assertThat(response.body()).doesNotContain("synthetic-private-provider-error");
+        assertThat(events).filteredOn("event:error"::equals).hasSize(1);
+        assertThat(String.join("\n", events)).doesNotContain("synthetic-private-provider-error");
     }
 
     @Test void legacyReaderStillReceivesOnlyTheFriendlyDataOnFailure() throws Exception {
-        var response = post(null);
-        String legacyText = response.body().lines().filter(line -> line.startsWith("data:"))
+        var events = eventLines(post(null));
+        String legacyText = events.stream().filter(line -> line.startsWith("data:"))
                 .map(line -> line.substring(5)).reduce("", String::concat);
         assertThat(legacyText).isEqualTo("[AI Agent 调用失败] 请稍后重试");
-        assertThat(response.body()).contains("event:error");
+        assertThat(events).filteredOn("event:error"::equals).hasSize(1);
     }
 
     @Test void successfulLegacyRequestKeepsItsTextChunks() throws Exception {
         model.output = Flux.just(text("synthetic-output"));
         var response = post(null);
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("data:synthetic-output").doesNotContain("event:error");
+        assertThat(eventLines(response)).contains("data:synthetic-output").doesNotContain("event:error");
         assertThat(response.headers().firstValue("X-AI-Stream-Protocol")).contains("typed-sse-v1");
     }
 
@@ -115,6 +119,13 @@ class PatientAnalysisErrorHttpTest {
         return HttpClient.newHttpClient().send(builder.POST(HttpRequest.BodyPublishers.ofString(
                 "{\"provider\":\"qwen\",\"message\":\"synthetic-private-input\",\"systemPrompt\":\"synthetic-system\"}"))
                 .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** 先去掉心跳注释和事件之间的空行，再按原来的内容断言；注释只能是心跳。 */
+    private static List<String> eventLines(HttpResponse<String> response) {
+        List<String> lines = response.body().lines().toList();
+        assertThat(lines).filteredOn(line -> line.startsWith(":")).allMatch(":keep-alive"::equals);
+        return lines.stream().filter(line -> !line.isEmpty() && !line.startsWith(":")).toList();
     }
 
     private ChatResponse text(String text) {

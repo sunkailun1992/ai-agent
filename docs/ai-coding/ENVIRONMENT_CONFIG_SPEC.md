@@ -21,3 +21,17 @@ config 与 discovery 共用 custom.nacos-ip/custom.namespace。Dubbo、Nacos AI 
 当前个人 Nacos 的控制台使用 18080，Spring Cloud/SDK server-addr 使用 8848，客户端 gRPC 使用 9848；控制台 URL 不能直接作为 server-addr。命名空间 ID 为 github-dev，与显示名一致。真实地址及账号密码只填入上述本机私有文件。
 
 只读校验：在 utils 运行 python3 ops/github-dev/scripts/verify_configuration.py。发布前读回旧配置，已有内容更新必须 CAS；发布后逐项读回，不能以命令成功代替运行验收。
+
+## 服务间熔断与超时（0.6.5 起）
+
+本服务新加的键如下，都绑定在 `AgentProperties`（前缀 `ai.agent`），没配时用代码里的缺省值，Nacos 不用加；要改就写进 `DEFAULT_GROUP/ai-agent-spring.yaml`，启动时读一次，改了要重启 ai-agent。取值不合法时启动失败，消息里只写键名。utils 2.5.0 带来的公共键（`fleet.resilience.*`、`fleet.http.internal.*`、Redis 超时等）见同级 utils 的 `docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md`“服务间熔断与超时（2.5.0 起）”。
+
+| 键 | 在哪 | 没配时 | 模板值 | 改后 |
+|---|---|---|---|---|
+| `ai.agent.model-idle-timeout`（模型连续多久没有任何返回就结束这一轮；正文、思考内容都算，开头等第一块也算；只限间隔，不限总时长） | `DEFAULT_GROUP/ai-agent-spring.yaml`（模板未写） | 180s | — | 重启 |
+| `ai.agent.attachment.connect-timeout`（取附件建连接） | 同上 | 5s | — | 重启 |
+| `ai.agent.attachment.read-timeout`（取附件时两次收到数据的间隔，等响应头也算；不是整份附件的总时长） | 同上 | 15s | — | 重启 |
+
+- 模型无返回的时限要大于 0；附件的两个超时按整毫秒交给连接（0 表示不限），所以要在 1 毫秒到 int 能表示的毫秒数（约 24.8 天）之间。
+- 借数据库连接最多等多久（`spring.datasource.dynamic.druid.max-wait`）由 3000 改为 1000 毫秒，写在本仓库 `application.yml`，随版本发布。
+- 心跳间隔（15 秒）写在 utils 的 `SseHeartbeat` 里，不是配置项。
