@@ -12,7 +12,7 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 服务间熔断加的三个键：模型无返回的时限、取附件的连接与读超时。没配时取设计稿的值，配了照用；不合法时启动失败，消息里只有键名。
+ * 服务间熔断加的三个键：模型无返回的时限、取附件的连接与读超时。没配或留空时取设计稿的值，配了照用；超出范围时启动失败，消息里只有键名。
  */
 class AgentPropertiesTimeoutTest {
 
@@ -38,6 +38,17 @@ class AgentPropertiesTimeoutTest {
             assertThat(properties.modelIdleTimeout()).isEqualTo(Duration.ofSeconds(300));
             assertThat(properties.attachment().connectTimeout()).isEqualTo(Duration.ofSeconds(2));
             assertThat(properties.attachment().readTimeout()).isEqualTo(Duration.ofSeconds(30));
+        });
+    }
+
+    /** Nacos 里写了键、值留空：和没配一样用缺省值，不会变成 0 或不限。 */
+    @Test
+    void blankValuesTakeTheDesignedDefaults() {
+        runner.withPropertyValues("ai.agent.model-idle-timeout=", "ai.agent.attachment.connect-timeout=",
+                "ai.agent.attachment.read-timeout=").run(context -> {
+            AgentProperties properties = context.getBean(AgentProperties.class);
+            assertThat(properties.modelIdleTimeout()).isEqualTo(AgentProperties.DEFAULT_MODEL_IDLE_TIMEOUT);
+            assertThat(properties.attachment()).isEqualTo(AgentProperties.AttachmentProperties.DEFAULTS);
         });
     }
 

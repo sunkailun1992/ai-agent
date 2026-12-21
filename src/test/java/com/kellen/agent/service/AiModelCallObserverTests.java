@@ -3,6 +3,7 @@ package com.kellen.agent.service;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -34,6 +35,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.time.Duration;
 
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -42,7 +44,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** 观测真实流终态、父上下文及取消行为；仅在测试中建立 SDK。 */
+/**
+ * 观测真实流终态、父上下文及取消行为；仅在测试中建立 SDK。
+ * <p>虚拟时间的用例（{@code StepVerifier.withVirtualTime}）会换掉进程里全局的 Reactor 调度器工厂，并停掉已缓存的
+ * parallel、boundedElastic，verify 结束后换回。所以本类的方法不能并行跑（本仓库没开 JUnit 并行）；被测代码每次现取
+ * {@code Schedulers.*}、不缓存调度器，换回以后照常可用。</p>
+ */
 class AiModelCallObserverTests {
 
     /** 虚拟时间下的用例只防卡死：期望的结束没来就判失败，不能一直等。 */
@@ -240,6 +247,40 @@ class AiModelCallObserverTests {
             assertThat(registry.find("ai.agent.model.call").tag("outcome", "cancelled").timer()).isNull();
             assertThat(models(exporter)).extracting(span -> span.getAttributes().get(AttributeKey.stringKey("outcome")))
                     .containsExactly("failure", "failure");
+        }
+    }
+
+    /** 超时那行 WARN 记在这次模型调用的 span 下：计时线程上原本没有这次调用的链路，日志要能按 trace 找到。 */
+    @Test void theIdleTimeoutWarningIsLoggedUnderTheModelSpan() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(AiModelCallObserver.class);
+        var current = new CopyOnWriteArrayList<SpanContext>();
+        var appender = new ch.qos.logback.core.AppenderBase<ch.qos.logback.classic.spi.ILoggingEvent>() {
+            @Override protected void append(ch.qos.logback.classic.spi.ILoggingEvent event) {
+                if (event.getKeyValuePairs() != null && event.getKeyValuePairs().stream()
+                        .anyMatch(pair -> "event".equals(pair.key) && "ai.model.idle_timeout".equals(pair.value))) {
+                    current.add(Span.current().getSpanContext());
+                }
+            }
+        };
+        appender.start();
+        logger.addAppender(appender);
+        var exporter = InMemorySpanExporter.create();
+        try (var provider = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build()) {
+            var observer = new AiModelCallObserver(new SimpleMeterRegistry(), provider.get("test"));
+            StepVerifier.withVirtualTime(() -> observer.observeStream("qwen", "test-model", "patient_analysis", Flux::<String>never))
+                    .expectSubscription()
+                    .thenAwait(Duration.ofSeconds(180))
+                    .expectError(TimeoutException.class)
+                    .verify(HANG_GUARD);
+            var model = models(exporter);
+            assertThat(model).hasSize(1);
+            assertThat(current).singleElement().satisfies(context -> {
+                assertThat(context.getTraceId()).isEqualTo(model.get(0).getTraceId());
+                assertThat(context.getSpanId()).isEqualTo(model.get(0).getSpanId());
+            });
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
         }
     }
 

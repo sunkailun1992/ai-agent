@@ -13,6 +13,7 @@ import com.kellen.security.oauth2.SecurityContextResult;
 import com.kellen.security.txn.TxnTokenRequest;
 import com.kellen.security.txn.TxnTokenSession;
 import com.kellen.traffic.CanaryContext;
+import com.kellen.traffic.TrafficGovernanceContext;
 import com.kellen.traffic.CanaryGrant;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.opentelemetry.api.trace.Span;
@@ -74,7 +75,8 @@ import static org.mockito.Mockito.when;
 /**
  * 流式接口先回响应头和第一行心跳，再做取记忆等准备（服务间熔断设计稿“流式对话”）：ai 等响应头最多 8 秒，取记忆最多 3 秒、
  * 再加取附件和打开模型流，不能都压在响应头前面。真 Servlet SSE、控制器、患者分析 service 与 ChatClient，模型和取记忆是替身。
- * <p>取记忆的替身不放行就一直卡着，所以“先收到第一行、替身还没返回”本身就说明第一行没有等取记忆；外面的时限只防用例卡死。</p>
+ * <p>取记忆的替身不放行就一直卡着，所以“先收到第一行、替身还没返回”本身就说明第一行没有等取记忆。响应头（连同第一行）
+ * 要在 {@link #HEADERS_WITHIN} 内到，比 ai 等响应头的 8 秒短；其余的时限只防用例卡死。</p>
  */
 @SpringBootTest(classes = PatientAnalysisHeartbeatHttpTest.Beans.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -86,11 +88,15 @@ class PatientAnalysisHeartbeatHttpTest {
     private static final String TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
     private static final String PARENT = "00f067aa0ba902b7";
     private static final Duration HANG_GUARD = Duration.ofSeconds(10);
+    /** 比 ai 等响应头的 8 秒短：响应头晚到这个数就算失败（正常只要几毫秒）。 */
+    private static final Duration HEADERS_WITHIN = Duration.ofSeconds(5);
     private static final Instant ISSUED_AT = Instant.parse("2026-01-01T00:00:00Z");
     private static final TxnTokenSession TXN_SESSION = TxnTokenSession.acquiring(
             new TxnTokenRequest("synthetic-access-token", "tenant-a", null, "https", null), request -> "synthetic-txn-token");
     private static final CanaryContext.Snapshot CANARY = new CanaryContext.Snapshot(
             new CanaryGrant("ai-agent", "canary-a", ISSUED_AT.plusSeconds(60)), "synthetic-canary-grant");
+    private static final TrafficGovernanceContext.Snapshot TRAFFIC =
+            new TrafficGovernanceContext.Snapshot("release-b", "lane-b", "canary-a", 30);
 
     @LocalServerPort int port;
     @Autowired BlockingMemory memory;
@@ -137,13 +143,14 @@ class PatientAnalysisHeartbeatHttpTest {
         assertThat(call.identity().txnSession()).as("事务令牌会话取自本请求的认证结果").isSameAs(TXN_SESSION);
         assertThat(call.traceId()).as("链路编号是请求带来的").isEqualTo(TRACE);
         assertThat(call.canary()).as("灰度是请求带来的").isEqualTo(CANARY);
+        assertThat(call.traffic()).as("发布版本、泳道等流量治理上下文是请求带来的（经 Dubbo 附件传给 ai-memory）").isEqualTo(TRAFFIC);
         assertThat(requestThreads.threads).hasSize(1);
         assertThat(call.thread()).as("取记忆不在接口线程上").isNotSameAs(requestThreads.threads.get(0));
     }
 
     private HttpResponse<InputStream> send() throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/agents/patient-analysis/stream"))
-                .timeout(HANG_GUARD).header("Content-Type", "application/json").header("Accept", "text/event-stream")
+                .timeout(HEADERS_WITHIN).header("Content-Type", "application/json").header("Accept", "text/event-stream")
                 .header("X-AI-Stream-Protocol", "typed-sse-v1")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"provider\":\"qwen\",\"message\":\"synthetic-message\","
                         + "\"systemPrompt\":\"synthetic-system\",\"userId\":\"user-a\",\"tenantId\":\"tenant-a\","
@@ -167,10 +174,11 @@ class PatientAnalysisHeartbeatHttpTest {
         return new FleetAuthenticationToken(jwt, SecurityContextResult.ok(user), List.of(), "user-a", TXN_SESSION);
     }
 
-    record MemoryCall(AgentRequestIdentity identity, String traceId, CanaryContext.Snapshot canary, Thread thread) {
+    record MemoryCall(AgentRequestIdentity identity, String traceId, CanaryContext.Snapshot canary,
+                      TrafficGovernanceContext.Snapshot traffic, Thread thread) {
     }
 
-    /** 取记忆的替身：记下调用时线程上的身份、链路与灰度，放行前一直卡着。 */
+    /** 取记忆的替身：记下调用时线程上的身份、链路、灰度与流量治理上下文，放行前一直卡着。 */
     static class BlockingMemory implements MemoryAgentClient {
         final List<MemoryCall> calls = new CopyOnWriteArrayList<>();
         final AtomicInteger returned = new AtomicInteger();
@@ -195,7 +203,7 @@ class PatientAnalysisHeartbeatHttpTest {
         @Override public MemoryRetrievalRpcDTO retrieve(MemoryRetrievalRpcRequest request, AgentRequestIdentity identity) {
             CountDownLatch gate = this.gate;
             calls.add(new MemoryCall(identity, Span.current().getSpanContext().getTraceId(), CanaryContext.get(),
-                    Thread.currentThread()));
+                    TrafficGovernanceContext.get(), Thread.currentThread()));
             entered.countDown();
             try {
                 gate.await();
@@ -247,7 +255,7 @@ class PatientAnalysisHeartbeatHttpTest {
                     new AiModelCallObserver(new SimpleMeterRegistry(), telemetry.get("heartbeat-http-test")), memory);
         }
 
-        /** 代替资源服务器与灰度入口：在接口线程上放好本请求的身份、灰度和上游链路，请求结束清掉。 */
+        /** 代替资源服务器与灰度入口：在接口线程上放好本请求的身份、灰度（含流量治理上下文）和上游链路，请求结束清掉。 */
         @Bean Filter syntheticTrustedCaller(RequestThreads requestThreads) {
             return (request, response, chain) -> {
                 if (((HttpServletRequest) request).getDispatcherType() == DispatcherType.REQUEST) {
@@ -255,10 +263,12 @@ class PatientAnalysisHeartbeatHttpTest {
                 }
                 SecurityContextHolder.getContext().setAuthentication(authentication());
                 CanaryContext.set(CANARY);
+                TrafficGovernanceContext.set(TRAFFIC);
                 var parent = Span.wrap(SpanContext.createFromRemoteParent(TRACE, PARENT, TraceFlags.getSampled(), TraceState.getDefault()));
                 try (Scope ignored = parent.makeCurrent()) {
                     chain.doFilter(request, response);
                 } finally {
+                    TrafficGovernanceContext.clear();
                     CanaryContext.clear();
                     SecurityContextHolder.clearContext();
                 }

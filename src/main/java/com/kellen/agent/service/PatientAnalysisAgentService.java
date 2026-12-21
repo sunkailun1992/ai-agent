@@ -1,6 +1,7 @@
 package com.kellen.agent.service;
 
 import com.kellen.traffic.CanaryContext;
+import com.kellen.traffic.TrafficGovernanceContext;
 
 import com.kellen.agent.config.AgentProperties;
 import com.kellen.agent.dto.AgentChatRequest;
@@ -24,6 +25,7 @@ import reactor.core.publisher.Flux;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 患者分析 Agent。
@@ -95,7 +97,9 @@ public class PatientAnalysisAgentService {
      * @return 模型输出文本流。
      */
     public Flux<String> stream(AgentChatRequest request) {
+        // 灰度凭证、流量治理上下文（发布版本、泳道）与链路都只在接口线程上；取记忆在另一个线程上做，这里先取好再带过去。
         CanaryContext.Snapshot canary = CanaryContext.get();
+        TrafficGovernanceContext.Snapshot traffic = TrafficGovernanceContext.get();
         Context parent = Context.current();
         AgentRequestIdentity identity = AgentRequestIdentity.current(request);
         return Flux.defer(() -> {
@@ -109,7 +113,7 @@ public class PatientAnalysisAgentService {
                             .prompt()
                             .system(prompt.template())
                             .user(user -> {
-                                user.text(CanaryContext.callWith(canary, () -> userText(request, message, identity)));
+                                user.text(CanaryContext.callWith(canary, () -> withTraffic(traffic, () -> userText(request, message, identity))));
                                 media(request.effectiveAttachments()).forEach(item -> user.media(item.mimeType(), item.resource()));
                             });
                     return spec.stream().chatResponse();
@@ -118,6 +122,17 @@ public class PatientAnalysisAgentService {
                         .doOnError(exception -> log.warn("患者分析 Agent 调用失败，由 HTTP 边界返回固定错误事件"));
             }
         });
+    }
+
+    /** 同 {@link CanaryContext#callWith}：只在实际执行线程上同步做 action 时带上入口的流量治理上下文，做完恢复线程原有的值。 */
+    private static <T> T withTraffic(TrafficGovernanceContext.Snapshot traffic, Supplier<T> action) {
+        TrafficGovernanceContext.Snapshot previous = TrafficGovernanceContext.get();
+        TrafficGovernanceContext.set(traffic);
+        try {
+            return action.get();
+        } finally {
+            TrafficGovernanceContext.set(previous);
+        }
     }
 
     private AiPromptSnapshot systemPrompt(String requestedPrompt) {

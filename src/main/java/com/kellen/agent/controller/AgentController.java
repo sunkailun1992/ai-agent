@@ -69,9 +69,9 @@ public class AgentController {
                 .map(text -> ServerSentEvent.builder(text).build())
                 .onErrorResume(error -> Flux.just(ServerSentEvent.<String>builder()
                         .event("error").data("\n[AI Agent 调用失败] 请稍后重试").build()));
-        // 取记忆、取附件、打开模型的流都在订阅时同步做，加起来可能好几秒，所以订阅换到 boundedElastic，接口线程这边先发心跳。
-        // 下游要数据（request）时直接往上传，不排到这个订阅线程上：它可能正被模型 SDK 的阻塞读占着（同 StreamingCancellationAdvisor）。
-        Flux<ServerSentEvent<String>> prepared = events.subscribeOn(Schedulers.boundedElastic(), false);
+        // 取记忆、取附件在订阅时同步做，加起来可能好几秒，所以订阅换到 boundedElastic，接口线程这边先发心跳。
+        // 下游要数据（request）也排回这个线程：上游就算有阻塞读，也不会跑到 MVC 推送线程或心跳用的 parallel 线程上。
+        Flux<ServerSentEvent<String>> prepared = events.subscribeOn(Schedulers.boundedElastic());
         return ResponseEntity.ok().header("X-AI-Stream-Protocol", "typed-sse-v1").body(SseHeartbeat.keepAlive(prepared));
     }
 }

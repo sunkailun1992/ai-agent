@@ -24,7 +24,7 @@ config 与 discovery 共用 custom.nacos-ip/custom.namespace。Dubbo、Nacos AI 
 
 ## 服务间熔断与超时（0.6.5 起）
 
-本服务新加的键如下，都绑定在 `AgentProperties`（前缀 `ai.agent`），没配时用代码里的缺省值，Nacos 不用加；要改就写进 `DEFAULT_GROUP/ai-agent-spring.yaml`，启动时读一次，改了要重启 ai-agent。取值不合法时启动失败，消息里只写键名。utils 2.5.0 带来的公共键（`fleet.resilience.*`、`fleet.http.internal.*`、Redis 超时等）见同级 utils 的 `docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md`“服务间熔断与超时（2.5.0 起）”。
+本服务新加的键如下，都绑定在 `AgentProperties`（前缀 `ai.agent`），没配时用代码里的缺省值，Nacos 不用加；要改就写进 `DEFAULT_GROUP/ai-agent-spring.yaml`，启动时读一次，改了要重启 ai-agent。值留空按缺省值；超出下面的范围时启动失败，消息只写键名；写的不是时长格式（如 `abc`）时，Spring Boot 连同原值一起报错。utils 2.5.0 带来的公共键（`fleet.resilience.*`、`fleet.http.internal.*`、Redis 超时等）见同级 utils 的 `docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md`“服务间熔断与超时（2.5.0 起）”。
 
 | 键 | 在哪 | 没配时 | 模板值 | 改后 |
 |---|---|---|---|---|

@@ -152,7 +152,7 @@ public class AiModelCallObserver {
                     source.subscribe(subscriber);
                 }
             });
-            return scoped.timeout(modelIdleTimeout, Flux.defer(() -> idleTimeout(provider, model)))
+            return scoped.timeout(modelIdleTimeout, Flux.defer(() -> idleTimeout(provider, model, modelContext)))
                     .doOnNext(metadata::accept)
                     .doOnComplete(() -> finishOnce(finished, execution, span, provider, model, operation, prompt, metadata, "success", startedAt))
                     .doOnError(error -> finishOnce(finished, execution, span, provider, model, operation, prompt, metadata, "failure", startedAt))
@@ -160,13 +160,20 @@ public class AiModelCallObserver {
         });
     }
 
-    /** 时限到了：模型的流已被取消，这里只记一行并换成 {@link TimeoutException}；不记模型返回的内容。 */
-    private <T> Flux<T> idleTimeout(String provider, String model) {
+    /**
+     * 时限到了：模型的流已被取消，这里只记一行并换成 {@link TimeoutException}；不记模型返回的内容。
+     * <p>计时用的线程上没有这次调用的链路，先恢复本次模型调用的 span 再记，日志才找得到 trace。</p>
+     */
+    private <T> Flux<T> idleTimeout(String provider, String model, Context modelContext) {
         long millis = modelIdleTimeout.toMillis();
         String limit = millis % 1000 == 0 ? millis / 1000 + " 秒" : millis + " 毫秒";
-        log.atWarn().addKeyValue("event", "ai.model.idle_timeout").addKeyValue("ai_provider", safe(provider))
-                .addKeyValue("ai_model", safe(model)).addKeyValue("idle_timeout_ms", millis)
-                .log("模型连续 {}没有任何返回，结束本次调用", limit);
+        try (Scope ignored = modelContext.makeCurrent()) {
+            log.atWarn().addKeyValue("event", "ai.model.idle_timeout").addKeyValue("ai_provider", safe(provider))
+                    .addKeyValue("ai_model", safe(model)).addKeyValue("idle_timeout_ms", millis)
+                    .log("模型连续 {}没有任何返回，结束本次调用", limit);
+        } catch (RuntimeException ignoredLoggingFailure) {
+            // 遥测输出失败不能改变超时的结果。
+        }
         return Flux.error(new TimeoutException("模型连续 " + limit + "没有任何返回"));
     }
 
