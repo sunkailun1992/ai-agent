@@ -10,7 +10,7 @@
 
 本地默认使用 `dev` profile。IDE 的 working directory、`./gradlew bootRun` 和 `java -jar build/libs/<服务名>.jar` 的当前目录必须是本服务仓库根目录，Spring 才会自动读取私有引导文件 `config/application-dev.yml`（也可用 `.yaml`，旧的 `config/application-dev.properties` 仍兼容）。该私有文件由本机入口生成、权限为 `0600`，仅保存 Nacos 连接的五个引导键；不放模型或数据库密钥，不提交 Git，也不修改 `application.yml`。从其它目录启动时，应显式设置 `spring.config.additional-location`，不能假设自动搜索会定位到服务仓库。
 
-同名 OS 环境变量优先于私有文件；这个私有文件只是开发机给进程提供引导变量的一种方式，服务器、容器与 Kubernetes 上直接用进程环境变量。地址读 `GITHUB_NACOS_SERVER_ADDR`，命名空间（也就是环境名）读 `GITHUB_NACOS_NAMESPACE`，都不带默认值，没提供时启动失败，不会回落到 `127.0.0.1:8848` 或别的环境；但变量设成空串不算没提供，不报错，Nacos 客户端把空地址回落到 `127.0.0.1:8848`、把空命名空间当成 public，所以私有文件与环境里不要留空的键。控制台使用 `18080`，客户端/SDK 使用 `8848`，SDK gRPC 连接使用 `9848`，不能把控制台端口当客户端地址。远端业务配置仍从 Nacos 读取。单独激活 `test` 或 `prod` 不会读取这个 dev 私有文件，五个引导变量（地址、命名空间、分组、账号、口令）改由进程环境变量给，写法与 dev 相同。
+同名 OS 环境变量优先于私有文件；这个私有文件只是开发机给进程提供引导变量的一种方式，服务器、容器与 Kubernetes 上直接用进程环境变量。地址读 `GITHUB_NACOS_SERVER_ADDR`，命名空间（也就是环境名）读 `GITHUB_NACOS_NAMESPACE`，都不带默认值，没提供时启动失败，不会回落到 `127.0.0.1:8848` 或别的环境；但变量设成空串不算没提供，不报错，Nacos 客户端把空地址回落到 `127.0.0.1:8848`、把空命名空间当成 public，所以私有文件与环境里不要留空的键。控制台使用 `18080`，客户端/SDK 使用 `8848`，SDK gRPC 连接使用 `9848`，不能把控制台端口当客户端地址。远端业务配置仍从 Nacos 读取。单独激活 `test` 或 `prod` 不会读取这个 dev 私有文件，五个引导变量（地址、命名空间、分组、账号、口令）改由进程环境变量给，写法与 dev 相同。服务器、容器与 Kubernetes 上必须显式给 `APP_ENV=test` 或 `prod`；不给时缺省是 `dev`，那是开发机形态：网关不注册、主端口只监听 `127.0.0.1`，别的机器连不上；其余 Java 服务改用灰度服务名 `<服务名>-canary-<标签>`，按原服务名找不到，没带灰度授权的业务请求一律拒绝，Nacos 的 `local-canary.yaml` 没标就绪时也不注册；`test`、`prod` 没有这些设置，网关在 `prod` 下另外缺省关闭 Swagger UI 与 OpenAPI 文档。
 
 ## 当前接口
 
@@ -297,4 +297,4 @@ Spring AI 2.0.0 的 Google 同步 `ResponseStream` 会占用订阅线程，默�
 
 Google Developer API 可选 `ai.agent.google.base-url` 接入 native gateway；为空时使用 SDK 既有官方入口。代理 URI 应止于 `/gemini`，不带 `/v1beta` 或模型方法路径；现有 `spring.ai.google.genai.api-key` 可注入 scoped virtual key。参数归属、启动生效、版本与回滚边界见 [Google native gateway 接入](docs/google-native-gateway.md)。该客户端改造的自动化验证使用回环合成上游；实际配置发布、服务重启与真实 provider 验收必须另行取证，不能由源码或测试结果推定。
 
-模型部署、上游凭据、virtual key 与调用治理统一由 LiteLLM 原生控制台维护，Agent 不复制一套模型管理 CRUD。应用只从私有 OS 环境读取本服务的最小权限 key；Nacos 保留服务连接与 `${GITHUB_*_API_KEY}` 占位符。尚未通过目标部署网络及 native 协议验收的 provider 可按私有迁移回执暂保直连，不得自动回退或将其写成已切流。配置归属与不同模型能力边界见 [fleet 模型控制面说明](https://github.com/sunkailun1992/utils/blob/main/ops/ai-gateway/README.md)。
+模型部署、上游凭据、virtual key 与调用治理统一由 LiteLLM 原生控制台维护，Agent 不复制一套模型管理 CRUD。应用只从私有 OS 环境读取本服务的最小权限 key；Nacos 保留服务连接与 `${GITHUB_*_API_KEY}` 占位符。尚未通过目标部署网络及 native 协议验收的 provider 可按私有迁移回执暂保直连，不得自动回退或将其写成已切流。配置归属与不同模型能力边界见 fleet 模型控制面说明（`../utils/ops/ai-gateway/README.md`）。
