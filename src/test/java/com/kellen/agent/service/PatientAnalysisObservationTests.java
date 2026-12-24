@@ -31,7 +31,8 @@ import static org.mockito.Mockito.when;
 
 /** 使用真实 Spring Bean、ChatClient 与外部模型替身，验证内部失败不会被友好文本覆盖。 */
 @SpringBootTest(classes = PatientAnalysisObservationTests.Beans.class, webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = "spring.config.import=file:../utils/ops/github-dev/nacos/DEFAULT_GROUP/logging.yml")
+        // 模板里的环境名是渲染时才替换的记号；这里按占位符给夹具值，效果与渲染后相同。
+        properties = {"spring.config.import=file:../utils/ops/nacos/DEFAULT_GROUP/logging.yml", "FLEET_ENV=fixture-env"})
 @EnabledIf("sharedLoggingAvailable")
 @ExtendWith(OutputCaptureExtension.class)
 class PatientAnalysisObservationTests {
@@ -41,7 +42,7 @@ class PatientAnalysisObservationTests {
     @Autowired Environment environment;
 
     static boolean sharedLoggingAvailable() {
-        return java.nio.file.Files.isRegularFile(java.nio.file.Path.of("../utils/ops/github-dev/nacos/DEFAULT_GROUP/logging.yml"));
+        return java.nio.file.Files.isRegularFile(java.nio.file.Path.of("../utils/ops/nacos/DEFAULT_GROUP/logging.yml"));
     }
 
     @Test void failedModelPropagatesFailureWithoutLoggingExceptionContent(CapturedOutput output) {

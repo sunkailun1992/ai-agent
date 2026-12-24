@@ -52,7 +52,7 @@ jobs:
         with:
           repository: sunkailun1992/utils
           # Match com:utils:2.5.1 (with its traffic-canary, fleet-observability, fleet-identity, fleet-resilience and fleet-test-support modules) exactly when dependency main advances.
-          ref: 7c25bc961dc2f2f9f5e7d878b105b9f3a4243e1a # com:utils 2.5.1
+          ref: ee36740968643e00cc0c80c3c2dbcbb86511eedf # com:utils 2.6.0
           path: .ci-utils
 
       - name: Publish utils to Maven Local

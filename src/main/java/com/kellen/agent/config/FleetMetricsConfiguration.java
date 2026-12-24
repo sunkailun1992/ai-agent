@@ -23,6 +23,24 @@ public class FleetMetricsConfiguration {
         }
         String metricVersion = StringUtils.hasText(version) ? version : "unknown";
         return registry -> registry.config().commonTags("application", "ai-agent", "version", metricVersion,
-                "environment", environment.getProperty("observability.environment", "github-dev"));
+                "environment", environmentName(environment));
+    }
+
+    /**
+     * 环境名不写死在代码里：显式的 {@code observability.environment} 优先，否则取本服务连的命名空间（{@code custom.namespace}，
+     * 部署时给），两者都没有记 {@code unknown}。
+     */
+    private static String environmentName(Environment environment) {
+        String explicit = environment.getProperty("observability.environment");
+        if (StringUtils.hasText(explicit)) {
+            return explicit;
+        }
+        try {
+            String namespace = environment.getProperty("custom.namespace");
+            return StringUtils.hasText(namespace) ? namespace : "unknown";
+        } catch (IllegalArgumentException unresolvedPlaceholder) {
+            // 命名空间变量没给时占位符解析不了；服务此时连不上配置中心，这里不再多抛一个错。
+            return "unknown";
+        }
     }
 }

@@ -10,7 +10,7 @@
 
 本地默认使用 `dev` profile。IDE 的 working directory、`./gradlew bootRun` 和 `java -jar build/libs/<服务名>.jar` 的当前目录必须是本服务仓库根目录，Spring 才会自动读取私有引导文件 `config/application-dev.yml`（也可用 `.yaml`，旧的 `config/application-dev.properties` 仍兼容）。该私有文件由本机入口生成、权限为 `0600`，仅保存 Nacos 连接的五个引导键；不放模型或数据库密钥，不提交 Git，也不修改 `application.yml`。从其它目录启动时，应显式设置 `spring.config.additional-location`，不能假设自动搜索会定位到服务仓库。
 
-同名 OS 环境变量优先于私有文件；dev 地址按 `GITHUB_NACOS_DEV_SERVER_ADDR`、`GITHUB_NACOS_SERVER_ADDR` 依次读取，两者都未提供时拒绝缺失地址，不再回落到 `127.0.0.1:8848`；但变量设成空串不算没提供，不报错、也不再读下一个变量，Nacos 客户端仍会回落到 `127.0.0.1:8848`，所以私有文件与环境里不要留空的地址键。控制台使用 `18080`，客户端/SDK 使用 `8848`，SDK gRPC 连接使用 `9848`，不能把控制台端口当客户端地址。个人 namespace ID 保持 `github-dev`；远端业务配置仍从 Nacos 读取。单独激活 `test` 或 `prod` 不会读取这个 dev 私有文件，需提供其各自的连接配置。
+同名 OS 环境变量优先于私有文件；这个私有文件只是开发机给进程提供引导变量的一种方式，服务器、容器与 Kubernetes 上直接用进程环境变量。地址读 `GITHUB_NACOS_SERVER_ADDR`，命名空间（也就是环境名）读 `GITHUB_NACOS_NAMESPACE`，都不带默认值，没提供时启动失败，不会回落到 `127.0.0.1:8848` 或别的环境；但变量设成空串不算没提供，不报错，Nacos 客户端把空地址回落到 `127.0.0.1:8848`、把空命名空间当成 public，所以私有文件与环境里不要留空的键。控制台使用 `18080`，客户端/SDK 使用 `8848`，SDK gRPC 连接使用 `9848`，不能把控制台端口当客户端地址。远端业务配置仍从 Nacos 读取。单独激活 `test` 或 `prod` 不会读取这个 dev 私有文件，五个引导变量（地址、命名空间、分组、账号、口令）改由进程环境变量给，写法与 dev 相同。
 
 ## 当前接口
 
@@ -279,6 +279,8 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 
 `0.6.6` 去掉 dev、test、prod 三套配置里 Nacos 地址的默认值（原为开发环境 Nacos 的私网地址，公开仓库不该带）：`custom.nacos-ip` 先读 `GITHUB_NACOS_DEV_SERVER_ADDR`、再读 `GITHUB_NACOS_SERVER_ADDR`，两者都缺时启动即失败（Nacos 配置解析报 `illegal URI: http://${GITHUB_NACOS_SERVER_ADDR}/…`），不再静默连到写在仓库里的地址；值由私有引导文件 `config/application-dev.*`、托管启动的 application.properties 或同名环境变量提供。生产代码与接口不变。回滚：退回 `0.6.5`（熔断限流那一版，仍带默认地址）。
 
+`0.7.0` 环境由部署时给：三个 profile 的 Nacos 地址只读 `GITHUB_NACOS_SERVER_ADDR`，命名空间（也就是环境名）只读 `GITHUB_NACOS_NAMESPACE`，都不带默认值，仓库里不再写环境名；`GITHUB_NACOS_DEV_SERVER_ADDR`、`GITHUB_NACOS_DEV_NAMESPACE` 不再读，升级前先把私有引导文件或进程环境里的键名改过来、补上命名空间。同一份制品靠这组变量部署到任意环境：开发机用私有引导文件，服务器与容器用进程环境变量，Kubernetes 用 values 与 Secret。`com:utils` 升到 `2.6.0`（`com:fleet-identity` `1.3.0`：可以用 Kubernetes 服务账号令牌向 OpenBao 取证；策略文件可放行没有证书的存活、就绪探针，缺省关），同一版起 Nacos 里的地址与端口只写在共享地址表 `reuse-configuration.yaml` 一份里，换服务器只改它；`environment` 指标标签缺省取环境名（`custom.namespace`），不再写死开发环境的名字，`observability.environment` 照旧可以覆盖。接口不变。回滚：退回 `0.6.6`（utils `2.5.1`）并把键名改回去（utils 的配置校验脚本只认新键名，各仓库与 utils 一起退），没有数据库变更。
+
 ### 终端身份与 Memory 租户
 
 全部 `/api/agents/**` 由 utils 的资源服务器保护：只收 ai 经 RFC 8693 令牌交换取得的 Keycloak 令牌（受众 `github-ai-agent`、`azp=github-ai`、RS256），网关签给业务后端的 `github-api` 令牌 401，别的客户端签的 403。用户取令牌的 `user_id`，活动租户由 user 服务的业务上下文核实（`X-Tenant-Id` 只能选用户所属的租户，停用用户与他人租户 403）；`AgentRequestIdentity.current` 还要求请求正文的 user/tenant 与之一致，否则在模型/Memory 调用前 403。`X-Open-*` 等旧 HMAC 头一律不再起作用，`caller`、正文租户和 `sourceTenantId` 均不能建立用户授权；令牌不放入正文、返回 DTO、日志或异常。
@@ -295,4 +297,4 @@ Spring AI 2.0.0 的 Google 同步 `ResponseStream` 会占用订阅线程，默�
 
 Google Developer API 可选 `ai.agent.google.base-url` 接入 native gateway；为空时使用 SDK 既有官方入口。代理 URI 应止于 `/gemini`，不带 `/v1beta` 或模型方法路径；现有 `spring.ai.google.genai.api-key` 可注入 scoped virtual key。参数归属、启动生效、版本与回滚边界见 [Google native gateway 接入](docs/google-native-gateway.md)。该客户端改造的自动化验证使用回环合成上游；实际配置发布、服务重启与真实 provider 验收必须另行取证，不能由源码或测试结果推定。
 
-模型部署、上游凭据、virtual key 与调用治理统一由 LiteLLM 原生控制台维护，Agent 不复制一套模型管理 CRUD。应用只从私有 OS 环境读取本服务的最小权限 key；Nacos 保留服务连接与 `${GITHUB_*_API_KEY}` 占位符。尚未通过目标部署网络及 native 协议验收的 provider 可按私有迁移回执暂保直连，不得自动回退或将其写成已切流。配置归属与不同模型能力边界见 [fleet 模型控制面说明](https://github.com/sunkailun1992/utils/blob/main/ops/github-dev/ai-gateway/README.md)。
+模型部署、上游凭据、virtual key 与调用治理统一由 LiteLLM 原生控制台维护，Agent 不复制一套模型管理 CRUD。应用只从私有 OS 环境读取本服务的最小权限 key；Nacos 保留服务连接与 `${GITHUB_*_API_KEY}` 占位符。尚未通过目标部署网络及 native 协议验收的 provider 可按私有迁移回执暂保直连，不得自动回退或将其写成已切流。配置归属与不同模型能力边界见 [fleet 模型控制面说明](https://github.com/sunkailun1992/utils/blob/main/ops/ai-gateway/README.md)。

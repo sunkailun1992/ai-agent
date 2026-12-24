@@ -1,5 +1,6 @@
 package com.kellen.agent.config;
 
+import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
@@ -14,29 +15,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** 验证原生 IDE 缺少 build-info 时的指标装配，以及显式版本与 Jar 构建版本的优先级。 */
 class FleetMetricsConfigurationTest {
+    /** 夹具环境名：部署时给的命名空间，不是任何真实环境。 */
+    private static final String NAMESPACE = "fixture-env";
+
     @Test
     void nativeIdeContextStartsWithoutBuildProperties() {
-        assertTags("0.2.2", null, "github-dev", "0.2.2");
+        assertTags("0.2.2", null, NAMESPACE, "0.2.2");
     }
 
     @Test
     void explicitVersionTakesPriorityOverPackagedBuildProperties() {
-        assertTags("0.2.2", "0.2.1", "github-dev", "0.2.2");
+        assertTags("0.2.2", "0.2.1", NAMESPACE, "0.2.2");
     }
 
     @Test
     void packagedBuildVersionIsUsedWhenNoExplicitVersionExists() {
-        assertTags(null, "0.2.1", "github-dev", "0.2.1");
+        assertTags(null, "0.2.1", NAMESPACE, "0.2.1");
     }
 
     @Test
     void blankExplicitVersionFallsBackToPackagedBuildVersion() {
-        assertTags("  ", "0.2.1", "github-dev", "0.2.1");
+        assertTags("  ", "0.2.1", NAMESPACE, "0.2.1");
     }
 
     @Test
     void missingVersionsRemainExplicitlyUnknown() {
-        assertTags(null, null, "github-dev", "unknown");
+        assertTags(null, null, NAMESPACE, "unknown");
     }
 
     @Test
@@ -44,15 +48,35 @@ class FleetMetricsConfigurationTest {
         assertTags(null, "  ", "test", "unknown");
     }
 
+    /** 没有任何环境名来源时记 unknown，不退回某个内置的环境名：标签错成别的环境比缺标签更难发现。 */
+    @Test
+    void environmentIsUnknownWhenNeitherTheOverrideNorTheNamespaceIsGiven() {
+        assertThat(tags(new MockEnvironment(), null).getTag("environment")).isEqualTo("unknown");
+    }
+
+    /** 部署方漏给命名空间变量时占位符解析不了（服务此时也连不上配置中心），指标装配不因此抛错。 */
+    @Test
+    void anUnresolvedNamespacePlaceholderReadsAsUnknown() {
+        MockEnvironment environment = new MockEnvironment().withProperty("custom.namespace", "${GITHUB_NACOS_NAMESPACE}");
+        assertThat(tags(environment, null).getTag("environment")).isEqualTo("unknown");
+    }
+
     private void assertTags(String explicitVersion, String buildVersion, String environmentName,
             String expectedVersion) {
-        MockEnvironment environment = new MockEnvironment();
+        MockEnvironment environment = new MockEnvironment().withProperty("custom.namespace", NAMESPACE);
         if (explicitVersion != null) {
             environment.setProperty("spring.application.version", explicitVersion);
         }
-        if (!"github-dev".equals(environmentName)) {
+        if (!NAMESPACE.equals(environmentName)) {
             environment.setProperty("observability.environment", environmentName);
         }
+        Meter.Id id = tags(environment, buildVersion);
+        assertThat(id.getTag("application")).isEqualTo("ai-agent");
+        assertThat(id.getTag("version")).isEqualTo(expectedVersion);
+        assertThat(id.getTag("environment")).isEqualTo(environmentName);
+    }
+
+    private static Meter.Id tags(MockEnvironment environment, String buildVersion) {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.setEnvironment(environment);
@@ -67,13 +91,7 @@ class FleetMetricsConfigurationTest {
             @SuppressWarnings("unchecked")
             MeterRegistryCustomizer<MeterRegistry> customizer = context.getBean(MeterRegistryCustomizer.class);
             customizer.customize(registry);
-
-            assertThat(registry.counter("fleet.metrics.test").getId().getTag("application"))
-                    .isEqualTo("ai-agent");
-            assertThat(registry.counter("fleet.metrics.test").getId().getTag("version"))
-                    .isEqualTo(expectedVersion);
-            assertThat(registry.counter("fleet.metrics.test").getId().getTag("environment"))
-                    .isEqualTo(environmentName);
+            return registry.counter("fleet.metrics.test").getId();
         } finally {
             registry.close();
         }

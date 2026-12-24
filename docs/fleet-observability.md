@@ -32,7 +32,7 @@ Nacos Prompt 的正文与解析版本保存在同一不可变快照，热刷新�
 
 ## 验收与回滚
 
-SSE 安全日志合同测试直接加载同级 `utils/ops/github-dev/nacos/DEFAULT_GROUP/logging.yml`；缺少该共享模板的单仓 CI 明确跳过此合同测试。仅工作区内加载实际模板后的测试通过，才能宣称该配置下的隐私标记回归通过。独立核心 span、线程上下文和管理端点测试仍在单仓运行。
+SSE 安全日志合同测试直接加载同级 `utils/ops/nacos/DEFAULT_GROUP/logging.yml`；缺少该共享模板的单仓 CI 明确跳过此合同测试。仅工作区内加载实际模板后的测试通过，才能宣称该配置下的隐私标记回归通过。独立核心 span、线程上下文和管理端点测试仍在单仓运行。
 
 源码验证执行 `./gradlew clean test bootJar --no-daemon` 与 `STRICT_SECRET_SCAN=1 bash scripts/check-secrets.sh`。测试使用合成令牌与本机临时监听，不连接真实 Nacos、模型供应商或监控服务器；端到端采集、真实 Dubbo/HTTP trace、ES 关联和生产资源影响仍需部署后独立验收。
 
