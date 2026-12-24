@@ -272,7 +272,7 @@ Nacos AI Registry 是 Agent 能力目录和接口发现中心。主 `ai` 服务�
 - 取附件：连接 5 秒、读 15 秒，原来不限时。读超时限的是两次收到数据的间隔，不限整次读取：附件一直一点一点地来，就会一直等（附件是平台签名的地址，风险低）。
 - 三个新键 `ai.agent.model-idle-timeout`、`ai.agent.attachment.connect-timeout`、`ai.agent.attachment.read-timeout` 都有缺省值，Nacos 不用加；要改写进 `ai-agent-spring.yaml` 并重启，见 [`docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md`](docs/ai-coding/ENVIRONMENT_CONFIG_SPEC.md)。
 - 借数据库连接最多等 1000 毫秒（原 3000）。
-- utils 2.5.0 带来的：经 Dubbo 调 ai-memory、经内部 HTTP 申请事务令牌和取事务令牌公钥，都加了按目标的熔断和并发上限，由 Nacos `fleet.resilience.mode` 控制（缺省 `off`，模板 `observe`）；内部 HTTP 的各段超时和取 Keycloak 公钥的超时（连接 2 秒、读 5 秒）不随开关变。熔断打开或并发满时，取记忆照原有降级跳过记忆上下文（灰度请求照旧报错）。提供方的异常出口统一整形，ai-memory 的原始异常不再传到本服务（本服务只按失败处理）。
+- utils 2.5.0 带来的：经 Dubbo 调 ai-memory、经内部 HTTP 申请事务令牌和取事务令牌公钥，都加了按目标的熔断和并发上限，由 Nacos `fleet.resilience.mode` 控制（缺省 `off`；模板上线时 `observe`，2026-12-23 起 `enforce`）；内部 HTTP 的各段超时和取 Keycloak 公钥的超时（连接 2 秒、读 5 秒）不随开关变。熔断打开或并发满时，取记忆照原有降级跳过记忆上下文（灰度请求照旧报错）。提供方的异常出口统一整形，ai-memory 的原始异常不再传到本服务（本服务只按失败处理）。
 - utils 2.5.1 修的：安全头改在请求开头写，观测过滤器在异步开始以后不在接口线程上读响应头。有了心跳，第一行在接口方法刚返回时就可能由推送线程写出；2.5.0 下这时接口线程上 Spring Security 还在补写安全头，两个线程同时改 Tomcat 不加锁的响应头，偶尔丢安全头，严重时截断响应。本服务代码不用为此改，但要用 2.5.1。
 - 对使用方：ai 不用改也能用（注释被跳过）；新版 ai 要配本版才不会在 8 秒、45 秒处断开，所以 ai-agent 先于 ai 重启。
 - 回滚：先把 `fleet.resilience.mode` 切回 `observe` 或 `off`（立即生效），再退版本：ai 先退回 `2.1.5`（utils 2.4.0），再把本服务退回 `0.6.4`（utils 2.4.0），顺序与上线相反（新版 ai 配旧版本服务会在 8 秒、45 秒处断开）。没有数据库变更，Nacos 里多出来的键旧版会忽略。
