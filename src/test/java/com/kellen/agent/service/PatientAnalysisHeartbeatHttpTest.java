@@ -14,7 +14,6 @@ import com.kellen.security.txn.TxnTokenRequest;
 import com.kellen.security.txn.TxnTokenSession;
 import com.kellen.traffic.CanaryContext;
 import com.kellen.traffic.TrafficGovernanceContext;
-import com.kellen.traffic.CanaryGrant;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
@@ -93,8 +92,7 @@ class PatientAnalysisHeartbeatHttpTest {
     private static final Instant ISSUED_AT = Instant.parse("2026-01-01T00:00:00Z");
     private static final TxnTokenSession TXN_SESSION = TxnTokenSession.acquiring(
             new TxnTokenRequest("synthetic-access-token", "tenant-a", null, "https", null), request -> "synthetic-txn-token");
-    private static final CanaryContext.Snapshot CANARY = new CanaryContext.Snapshot(
-            new CanaryGrant("ai-agent", "canary-a", ISSUED_AT.plusSeconds(60)), "synthetic-canary-grant");
+    private static final CanaryContext.Snapshot CANARY = new CanaryContext.Snapshot("canary-a");
     private static final TrafficGovernanceContext.Snapshot TRAFFIC =
             new TrafficGovernanceContext.Snapshot("release-b", "lane-b", "canary-a", 30);
 

@@ -6,6 +6,8 @@ import com.kellen.rpc.memory.MemoryRetrievalRpcDTO;
 import com.kellen.rpc.memory.MemoryRetrievalRpcRequest;
 import com.kellen.rpc.memory.MemoryRetrievalRpcService;
 import com.kellen.security.txn.TxnTokenSession;
+import com.kellen.traffic.CanaryPolicy;
+import com.kellen.traffic.CanaryTestPolicies;
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ProtocolConfig;
 import org.apache.dubbo.config.ReferenceConfig;
@@ -40,8 +42,6 @@ class DubboReferenceStartupTest {
             assertThat(references).containsOnlyKeys(MemoryRetrievalRpcService.class);
             assertThat(references.entrySet()).allSatisfy(entry ->
                     assertThat(entry.getValue().configInitialized()).as(entry.getKey().getName()).isFalse());
-            assertThat(references.get(MemoryRetrievalRpcService.class).getParameters())
-                    .containsEntry("traffic.canary.enabled", "true");
             AgentRequestIdentity identity = new AgentRequestIdentity("sample-user", "sample-tenant", TxnTokenSession.unavailable());
 
             var request = new MemoryRetrievalRpcRequest();
@@ -68,6 +68,11 @@ class DubboReferenceStartupTest {
             var application = new ApplicationConfig("personal-ai-agent-dubbo-startup-test");
             application.setQosEnable(false);
             return application;
+        }
+
+        @Bean
+        CanaryPolicy canaryPolicy() {
+            return CanaryTestPolicies.stable("ai-agent");
         }
 
         @Bean

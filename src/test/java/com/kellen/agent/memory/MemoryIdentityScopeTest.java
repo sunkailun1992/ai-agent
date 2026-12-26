@@ -7,6 +7,7 @@ import com.kellen.rpc.memory.MemoryRetrievalRpcService;
 import com.kellen.security.txn.TxnTokenBinding;
 import com.kellen.security.txn.TxnTokenRequest;
 import com.kellen.security.txn.TxnTokenSession;
+import com.kellen.traffic.CanaryTestPolicies;
 import com.kellen.utils.context.TenantContextHolder;
 import org.apache.dubbo.rpc.RpcContext;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,7 @@ class MemoryIdentityScopeTest {
             for(String tenant:java.util.List.of("tenant-a","tenant-b"))for(boolean failure:java.util.List.of(false,true)) {
                 worker.submit(()->{
                     var session=session("txn-"+tenant);
-                    var client=new DubboMemoryAgentClient();
+                    var client=new DubboMemoryAgentClient(CanaryTestPolicies.stable("ai-agent"));
                     ReflectionTestUtils.setField(client,"retrievalRpcService",(MemoryRetrievalRpcService)request->{
                         // 上下文传递过滤器按绑定的租户写附件、事务令牌过滤器按绑定的会话带令牌；适配器自己不写租户附件
                         assertThat(TenantContextHolder.getTenantId()).isEqualTo(tenant);
@@ -52,7 +53,7 @@ class MemoryIdentityScopeTest {
         } finally {worker.shutdownNow();}
     }
     @Test void bodyScopeAloneOrMismatchedIdentityNeverCallsProvider() {
-        var client=new DubboMemoryAgentClient();var calls=new AtomicInteger();
+        var client=new DubboMemoryAgentClient(CanaryTestPolicies.stable("ai-agent"));var calls=new AtomicInteger();
         ReflectionTestUtils.setField(client,"retrievalRpcService",(MemoryRetrievalRpcService)request->{calls.incrementAndGet();return new MemoryRetrievalRpcDTO();});
         client.retrieve(request("tenant-a"));
         client.retrieve(request("tenant-a"),new AgentRequestIdentity("user-a","tenant-b",TxnTokenSession.unavailable()));

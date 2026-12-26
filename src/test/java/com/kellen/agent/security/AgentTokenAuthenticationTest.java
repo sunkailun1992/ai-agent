@@ -10,6 +10,7 @@ import com.kellen.security.SecurityUser;
 import com.kellen.security.oauth2.FleetResourceServerAutoConfiguration;
 import com.kellen.security.oauth2.SecurityContextResult;
 import com.kellen.security.oauth2.SecurityContextRpcService;
+import com.kellen.traffic.CanaryTestPolicies;
 import com.kellen.utils.context.TenantContextHolder;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -166,7 +167,7 @@ class AgentTokenAuthenticationTest {
         volatile String sourceTenant;
 
         Probe() {
-            memory = new DubboMemoryAgentClient();
+            memory = new DubboMemoryAgentClient(CanaryTestPolicies.stable("ai-agent"));
             ReflectionTestUtils.setField(memory, "retrievalRpcService", (MemoryRetrievalRpcService) request -> {
                 calls.incrementAndGet();
                 tenant = TenantContextHolder.getTenantId();

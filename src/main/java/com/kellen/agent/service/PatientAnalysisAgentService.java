@@ -97,7 +97,7 @@ public class PatientAnalysisAgentService {
      * @return 模型输出文本流。
      */
     public Flux<String> stream(AgentChatRequest request) {
-        // 灰度凭证、流量治理上下文（发布版本、泳道）与链路都只在接口线程上；取记忆在另一个线程上做，这里先取好再带过去。
+        // 灰度标记、流量治理上下文（发布版本、泳道）与链路都只在接口线程上；取记忆在另一个线程上做，这里先取好再带过去。
         CanaryContext.Snapshot canary = CanaryContext.get();
         TrafficGovernanceContext.Snapshot traffic = TrafficGovernanceContext.get();
         Context parent = Context.current();

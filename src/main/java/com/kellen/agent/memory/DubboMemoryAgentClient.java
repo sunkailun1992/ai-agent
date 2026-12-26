@@ -2,6 +2,7 @@ package com.kellen.agent.memory;
 
 import com.kellen.security.txn.TxnTokenBinding;
 import com.kellen.traffic.CanaryContext;
+import com.kellen.traffic.CanaryPolicy;
 import com.kellen.utils.context.TenantContextHolder;
 
 import com.kellen.rpc.memory.MemoryCandidateRpcRequest;
@@ -18,6 +19,8 @@ import org.springframework.util.StringUtils;
 
 /**
  * Dubbo 版 ai-memory 客户端。
+ *
+ * <p>查不到记忆时照常分析，只是少了记忆；这次该由 ai-memory 的灰度实例处理时除外：报错，让灰度版本的问题露出来，不当成“没有记忆”。</p>
  */
 @Component
 @ConditionalOnProperty(name = "spring.cloud.nacos.discovery.enabled", havingValue = "true", matchIfMissing = true)
@@ -25,8 +28,20 @@ public class DubboMemoryAgentClient implements MemoryAgentClient {
 
     private static final Logger log = LoggerFactory.getLogger(DubboMemoryAgentClient.class);
 
-    @DubboReference(init = false, check = false, timeout = 3000, parameters = {"traffic.canary.enabled", "true"})
+    /** ai-memory 在灰度规则里的服务名。 */
+    private static final String MEMORY_SERVICE = "ai-memory";
+
+    private final CanaryPolicy canaryPolicy;
+
+    @DubboReference(init = false, check = false, timeout = 3000)
     private MemoryRetrievalRpcService retrievalRpcService;
+
+    /**
+     * @param canaryPolicy 灰度规则，用来判断这次查询是不是由 ai-memory 的灰度实例处理
+     */
+    public DubboMemoryAgentClient(CanaryPolicy canaryPolicy) {
+        this.canaryPolicy = canaryPolicy;
+    }
 
     @Override
     public MemoryRetrievalRpcDTO retrieve(MemoryRetrievalRpcRequest request) {
@@ -56,7 +71,7 @@ public class DubboMemoryAgentClient implements MemoryAgentClient {
         try (TxnTokenBinding.Scope ignored = TxnTokenBinding.bind(identity.txnSession())) {
             return retrievalRpcService.retrieve(request);
         } catch (RuntimeException exception) {
-            if (CanaryContext.get() != null) {
+            if (CanaryContext.get() != null && canaryPolicy.rules().hasCanary(MEMORY_SERVICE)) {
                 throw new IllegalStateException("AI memory canary retrieval unavailable", exception);
             }
             log.warn("ai-memory 召回失败，已跳过记忆上下文: {}", safeMessage(exception));

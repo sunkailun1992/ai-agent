@@ -20,8 +20,6 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,15 +29,15 @@ class NacosModelConfigurationTest {
     private static final String KEY = "synthetic-service-scoped-key";
     private static final String MODEL = "synthetic-service-native-model";
 
-    @ParameterizedTest
-    @ValueSource(strings = {"dev", "test", "prod"})
-    void profileImportsRemoveSharedModelSecretsWithoutReorderingOtherSources(String profile) throws IOException {
+    @Test
+    void bootstrapImportsLeaveOutSharedModelSecretsAndKeepTheirOrder() throws IOException {
         var environment = new StandardEnvironment();
-        for (var source : new YamlPropertySourceLoader().load("production-profile",
-                new FileSystemResource("src/main/resources/application-" + profile + ".yml"))) {
+        for (var source : new YamlPropertySourceLoader().load("bootstrap",
+                new FileSystemResource("src/main/resources/application-prod.yml"))) {
             environment.getPropertySources().addFirst(source);
         }
-        var imports = new ArrayList<>(List.of(
+        assertThat(Binder.get(environment).bind("spring.config.import", Bindable.listOf(String.class)).get())
+                .containsExactly(
                         "optional:nacos:logging.yml?refreshEnabled=true",
                         "optional:nacos:reuse-configuration.yaml?refreshEnabled=true",
                         "optional:nacos:traffic-governance.yaml?refreshEnabled=true",
@@ -52,12 +50,9 @@ class NacosModelConfigurationTest {
                         "optional:nacos:redis.yaml?refreshEnabled=true",
                         "optional:nacos:seata.yaml?refreshEnabled=true",
                         // 服务身份第一期：服务间调用的安全策略（跨分组特例 FLEET_SECURITY，必需导入）。
-                        "nacos:fleet-security-policy.yaml?group=FLEET_SECURITY&refreshEnabled=true"));
-        if ("dev".equals(profile)) {
-            imports.add("nacos:local-canary.yaml?refreshEnabled=false");
-        }
-        assertThat(Binder.get(environment).bind("spring.config.import", Bindable.listOf(String.class)).get())
-                .containsExactlyElementsOf(imports);
+                        "nacos:fleet-security-policy.yaml?group=FLEET_SECURITY&refreshEnabled=true",
+                        // 灰度规则：9 个服务都读，灰度实例与正常实例读同一份。
+                        "nacos:canary.yaml?refreshEnabled=true");
     }
 
     @ParameterizedTest

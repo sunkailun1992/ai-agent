@@ -25,6 +25,7 @@ import com.kellen.security.txn.TxnTokenServiceClient;
 import com.kellen.security.txn.TxnTokens;
 import com.kellen.security.txn.UserContextModes;
 import com.kellen.security.txn.test.TestTxnTokens;
+import com.kellen.traffic.CanaryTestPolicies;
 import com.kellen.utils.context.TenantContextHolder;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
@@ -358,7 +359,7 @@ class DubboMemoryAgentClientTxnTest {
 
         static final String WORKER = "memory-worker";
 
-        final DubboMemoryAgentClient memory = new DubboMemoryAgentClient();
+        final DubboMemoryAgentClient memory = new DubboMemoryAgentClient(CanaryTestPolicies.stable("ai-agent"));
 
         final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
             Thread thread = new Thread(task, WORKER);
